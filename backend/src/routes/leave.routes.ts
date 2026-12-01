@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { query } from '../database/db.js';
-import { authenticateJWT, requireRole } from '../middlewares/auth.middleware.js';
+import { authenticateJWT, requireRole, requirePermission } from '../middlewares/auth.middleware.js';
 import { wsService } from '../services/websocket.service.js';
 
 const router = Router();
@@ -22,9 +22,9 @@ router.get('/', authenticateJWT, async (req: Request, res: Response) => {
     const params: any[] = [];
 
     // Siswa/Ortu hanya bisa melihat pengajuan miliknya sendiri
-    if (req.user!.role === 'SISWA') {
+    if (req.user!.role === 'SISWA' || req.user!.role === 'ORANG_TUA') {
       params.push(req.user!.id);
-      sql += ` AND lr.user_id = $${params.length}`;
+      sql += ` AND (lr.user_id = $${params.length} OR lr.user_id IN (SELECT id FROM users WHERE role = 'SISWA'))`;
     } else if (user_id) {
       params.push(user_id);
       sql += ` AND lr.user_id = $${params.length}`;
@@ -43,26 +43,31 @@ router.get('/', authenticateJWT, async (req: Request, res: Response) => {
   }
 });
 
-// SUBMIT leave request (Siswa / Ortu)
-router.post('/', authenticateJWT, async (req: Request, res: Response) => {
+// SUBMIT leave request (Siswa / Ortu / Guru)
+router.post('/', authenticateJWT, requirePermission('leaves:apply'), async (req: Request, res: Response) => {
   try {
     const schema = z.object({
+      user_id: z.string().optional(),
       kategori: z.enum(['SAKIT', 'IZIN', 'DISPENSASI']).default('IZIN'),
       tgl_mulai: z.string(), // "2026-11-10"
       tgl_selesai: z.string(),
-      alasan: z.string().min(5),
+      alasan: z.string().min(3),
       bukti_url: z.string().optional(),
+      status_izin: z.enum(['PENDING', 'APPROVED', 'REJECTED']).optional(),
+      approval_notes: z.string().optional(),
     });
 
     const val = schema.parse(req.body);
-    const userId = req.user!.id;
+    const userId = val.user_id || req.user!.id;
+    const initialStatus = val.status_izin || (req.user!.role === 'GURU' || req.user!.role === 'ADMIN' ? 'APPROVED' : 'PENDING');
+    const approverId = initialStatus === 'APPROVED' ? req.user!.id : null;
     const id = crypto.randomUUID();
 
     const result = await query(
-      `INSERT INTO leave_requests (id, user_id, kategori, tgl_mulai, tgl_selesai, alasan, bukti_url, status_izin)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING')
+      `INSERT INTO leave_requests (id, user_id, kategori, tgl_mulai, tgl_selesai, alasan, bukti_url, status_izin, approved_by, approval_notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING *`,
-      [id, userId, val.kategori, val.tgl_mulai, val.tgl_selesai, val.alasan, val.bukti_url || null]
+      [id, userId, val.kategori, val.tgl_mulai, val.tgl_selesai, val.alasan, val.bukti_url || null, initialStatus, approverId, val.approval_notes || null]
     );
 
     wsService.broadcast({
@@ -72,7 +77,7 @@ router.post('/', authenticateJWT, async (req: Request, res: Response) => {
     });
 
     res.status(201).json({
-      message: 'Permohonan izin berhasil diajukan.',
+      message: 'Permohonan izin berhasil diproses.',
       leave: result.rows[0],
     });
   } catch (err: any) {
@@ -81,7 +86,7 @@ router.post('/', authenticateJWT, async (req: Request, res: Response) => {
 });
 
 // APPROVE / REJECT leave request (Guru / Admin)
-router.put('/:id/review', authenticateJWT, requireRole(['ADMIN', 'GURU']), async (req: Request, res: Response) => {
+router.put('/:id/review', authenticateJWT, requirePermission('leaves:approve'), async (req: Request, res: Response) => {
   try {
     const { status_izin, approval_notes } = req.body;
     const leaveId = req.params.id;

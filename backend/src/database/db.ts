@@ -170,26 +170,51 @@ function initSQLiteSchema() {
       );
     `);
 
-    // Seed Data
+    // Seed Data Resmi SMP Ma'arif 2 Pamekasan
     sqliteDb!.run(`
       INSERT OR IGNORE INTO classes (id, nama_kelas, tingkat, jurusan) VALUES
-      ('a0000000-0000-0000-0000-000000000001', 'X RPL 1', '10', 'Rekayasa Perangkat Lunak'),
-      ('a0000000-0000-0000-0000-000000000002', 'XI RPL 1', '11', 'Rekayasa Perangkat Lunak');
+      ('k0000000-0000-0000-0000-000000000007', 'VII', '7', 'Umum'),
+      ('k0000000-0000-0000-0000-000000000008', 'VIII', '8', 'Umum'),
+      ('k0000000-0000-0000-0000-00000000009a', 'IX A', '9', 'Umum'),
+      ('k0000000-0000-0000-0000-00000000009b', 'IX B', '9', 'Umum');
     `);
 
-    // Admin Account: ADMIN-001 (Admin123!)
+    // Admin & 17 Guru Resmi Dokumen (Password default: Maarif123! / Guru123! / Admin123!)
+    const passHash = '$2a$10$33mQnSGkjTNl4vLKHjE40eYwK7Q3MHnTh5jP8emZslWSmU4/IPlpq'; // Bcrypt hash
+
     sqliteDb!.run(`
       INSERT OR IGNORE INTO users (id, nomor_induk, nama, email, nomor_telepon, role, password_hash, status) VALUES
-      ('b0000000-0000-0000-0000-000000000001', 'ADMIN-001', 'Administrator Sekolah', 'admin@sekolah.sch.id', '081234567890', 'ADMIN', '$2a$10$33mQnSGkjTNl4vLKHjE40eYwK7Q3MHnTh5jP8emZslWSmU4/IPlpq', 'AKTIF'),
-      ('b0000000-0000-0000-0000-000000000002', '198501012010011001', 'Budi Santoso, S.Kom', 'guru.budi@sekolah.sch.id', '081234567891', 'GURU', '$2a$10$33mQnSGkjTNl4vLKHjE40eYwK7Q3MHnTh5jP8emZslWSmU4/IPlpq', 'AKTIF');
+      ('b0000000-0000-0000-0000-000000000001', 'ADMIN-001', 'Administrator Sekolah', 'admin@maarif2pamekasan.sch.id', '081234567890', 'ADMIN', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000001', '197501012000031001', 'DASUKI, S.PdI', 'dasuki@maarif2pamekasan.sch.id', '081234567001', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000002', '197802052005011002', 'AGUS SUDIBYO, S.Sos', 'agus@maarif2pamekasan.sch.id', '081234567002', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000003', '197204121998022001', 'Dra. SITI FARIDAH', 'faridah@maarif2pamekasan.sch.id', '081234567003', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000004', '198406152010012003', 'TARWIYATUL LAILAH, S.Pd', 'tarwiyatul@maarif2pamekasan.sch.id', '081234567004', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000005', '198608202011012004', 'MUNIATUS ZAIROH, S.Pd', 'muniatus@maarif2pamekasan.sch.id', '081234567005', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000006', '198003102008011005', 'SUPRIADI, SE', 'supriadi@maarif2pamekasan.sch.id', '081234567006', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000007', '198711252012012006', 'ASISAH, S.PdI', 'asisah@maarif2pamekasan.sch.id', '081234567007', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000008', '198309142009012007', 'SITI FATIMAH, SHI', 'fatimah@maarif2pamekasan.sch.id', '081234567008', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000009', '197905182006041008', 'SAMSUL ARIFIN, M.MPd', 'samsul@maarif2pamekasan.sch.id', '081234567009', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000010', '198801222014022009', 'KHOZINATUL ASRORIYAH, S.Pd', 'khozinatul@maarif2pamekasan.sch.id', '081234567010', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000011', '198507302010012010', 'SAMIATUS SA''DIYAH, S.Pd', 'samiatus@maarif2pamekasan.sch.id', '081234567011', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000012', '198904082015032011', 'FAIZZATUL MUSYARROFAH, S.Pd', 'faizzatul@maarif2pamekasan.sch.id', '081234567012', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000013', '199012032016011012', 'ACH. RIFQI WARDANA, S.Pd', 'rifqi@maarif2pamekasan.sch.id', '081234567013', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000014', '198205162007012013', 'SITI HOTIMAH, S.Pd', 'sitihotimah@maarif2pamekasan.sch.id', '081234567014', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000015', '198109282008012014', 'ANI HERAWATI', 'ani@maarif2pamekasan.sch.id', '081234567015', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000016', '198310052009011015', 'ABD. SALAM, S.Pd., M.Pd', 'salam@maarif2pamekasan.sch.id', '081234567016', 'GURU', '${passHash}', 'AKTIF'),
+      ('g0000000-0000-0000-0000-000000000017', '199203172018022016', 'IFADATUL MUKARROMAH', 'ifadatul@maarif2pamekasan.sch.id', '081234567017', 'GURU', '${passHash}', 'AKTIF'),
+      ('b0000000-0000-0000-0000-000000000002', '198501012010011001', 'Budi Santoso, S.Kom', 'guru.budi@sekolah.sch.id', '081234567891', 'GURU', '${passHash}', 'AKTIF');
     `);
 
-    // Siswa Contoh
+    // Akun ORANG TUA SISWA
     sqliteDb!.run(`
-      INSERT OR IGNORE INTO users (id, nomor_induk, nama, email, nomor_telepon, role, password_hash, status, kelas_id) VALUES
-      ('c0000000-0000-0000-0000-000000000001', '0061234561', 'Ahmad Rizky Pratama', 'rizky@siswa.sch.id', '085211223344', 'SISWA', '$2a$10$33mQnSGkjTNl4vLKHjE40eYwK7Q3MHnTh5jP8emZslWSmU4/IPlpq', 'AKTIF', 'a0000000-0000-0000-0000-000000000001'),
-      ('c0000000-0000-0000-0000-000000000002', '0061234562', 'Siti Nurhaliza', 'siti@siswa.sch.id', '085211223345', 'SISWA', '$2a$10$33mQnSGkjTNl4vLKHjE40eYwK7Q3MHnTh5jP8emZslWSmU4/IPlpq', 'AKTIF', 'a0000000-0000-0000-0000-000000000001');
+      INSERT OR IGNORE INTO users (id, nomor_induk, nama, email, nomor_telepon, role, password_hash, status, parent_of) VALUES
+      ('p0000000-0000-0000-0000-000000000001', 'ORTU-001', 'Bapak Pratama', 'ortu.rizky@gmail.com', '081234567991', 'ORANG_TUA', '${passHash}', 'AKTIF', 'c0000000-0000-0000-0000-000000000001'),
+      ('p0000000-0000-0000-0000-000000000002', 'ORTU-002', 'Ibu Nurhaliza', 'ortu.siti@gmail.com', '081234567992', 'ORANG_TUA', '${passHash}', 'AKTIF', 'c0000000-0000-0000-0000-000000000002'),
+      ('p0000000-0000-0000-0000-000000000003', 'ORTU-003', 'Bapak Fauzi', 'ortu.fauzi@gmail.com', '081234567993', 'ORANG_TUA', '${passHash}', 'AKTIF', 's-7-01');
     `);
+
+    // Catatan: Siswa sengaja dikosongkan (0 siswa) agar Admin mendaftarkan secara manual
+    // beserta input nama, kelas, dan perekaman biometrik wajah langsung.
 
     // Camera Nodes
     sqliteDb!.run(`

@@ -1,8 +1,8 @@
 {
-  "name": "presensi-cerdas-backend",
+  "name": "smartface-backend",
   "version": "1.0.0",
   "type": "module",
-  "description": "Backend API & Real-time Attendance Service for Presensi Cerdas",
+  "description": "Backend API & Real-time Attendance Service for SmartFace - SMP Ma'arif 2 Pamekasan",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
