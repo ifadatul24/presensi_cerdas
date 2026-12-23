@@ -269,26 +269,26 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
   };
 
   return (
-    <div className="min-vh-100 bg-light d-flex align-items-center justify-content-center p-3">
-      <div className="w-100" style={{ maxWidth: '400px' }}>
+    <div className="min-vh-100 donezo-canvas d-flex align-items-center justify-content-center p-3">
+      <div className="w-100" style={{ maxWidth: '410px' }}>
         {/* Brand Header */}
         <div className="text-center mb-3">
-          <div className="d-inline-flex align-items-center justify-content-center bg-primary text-white rounded-3 shadow-sm mb-2" style={{ width: '46px', height: '46px' }}>
+          <div className="d-inline-flex align-items-center justify-content-center text-white rounded-circle shadow-sm mb-2" style={{ width: '50px', height: '50px', backgroundColor: '#14532d' }}>
             <ScanFace className="w-6 h-6" />
           </div>
-          <h5 className="fw-bold mb-1 text-dark">
+          <h4 className="fw-bold mb-1 text-dark" style={{ letterSpacing: '-0.02em' }}>
             SmartFace
-          </h5>
+          </h4>
           <p className="text-muted small mb-0" style={{ fontSize: '12px' }}>
             SMP Ma'arif 2 Pamekasan &bull; Absensi Wajah Cerdas 2026/2027
           </p>
         </div>
 
-        {/* Bootstrap Card */}
-        <div className="card shadow-sm border rounded-3 p-3 p-sm-4 bg-white">
+        {/* Clean Bento Card */}
+        <div className="donezo-card p-3 p-sm-4 bg-white">
           <div className="card-body p-0">
             {/* Switch Tabs Masuk / Daftar */}
-            <ul className="nav nav-pills nav-fill mb-3 p-1 bg-light rounded-2 border" style={{ fontSize: '13px' }}>
+            <ul className="nav nav-pills nav-fill mb-3 p-1 bg-light rounded-pill border" style={{ fontSize: '13px' }}>
               <li className="nav-item">
                 <button
                   type="button"

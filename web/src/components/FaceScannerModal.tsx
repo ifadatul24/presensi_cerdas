@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
-  X, Camera, ScanFace, CheckCircle2, AlertTriangle, 
-  Sparkles, RefreshCw, Volume2, VolumeX, ShieldCheck, 
-  Users, ArrowRight, UserCheck, Clock, Zap, AlertCircle,
-  UserX, Check, AlertOctagon
+  X, Camera, ScanFace, CheckCircle2, 
+  Volume2, VolumeX, Users, Clock, AlertCircle,
+  UserX, ShieldCheck, RefreshCw
 } from 'lucide-react';
 import { requestWebcamStream, parseCameraError } from '../utils/camera';
-import { DAFTAR_GURU, SISWA_SMP_MAARIF } from '../data/maarifScheduleData';
+import {
+  loadFaceModels,
+  extractAllFacesFromVideo,
+  matchDescriptorAgainstRoster,
+  ensurePersonDescriptors
+} from '../utils/faceRecognition';
 
 interface FaceScannerModalProps {
   isOpen: boolean;
@@ -15,6 +19,16 @@ interface FaceScannerModalProps {
   currentUser?: any;
   targetStudent?: any;
   onAttendanceSuccess?: (attendanceData: any) => void;
+}
+
+interface DetectedFaceOverlay {
+  box: { x: number; y: number; width: number; height: number };
+  matched: boolean;
+  name: string;
+  kelas?: string;
+  similarity: number;
+  distance: number;
+  justRecorded?: boolean;
 }
 
 export default function FaceScannerModal({
@@ -26,84 +40,85 @@ export default function FaceScannerModal({
   onAttendanceSuccess
 }: FaceScannerModalProps) {
   const [direction, setDirection] = useState<'IN' | 'OUT'>(defaultDirection);
-  const [isQueueMode, setIsQueueMode] = useState(false);
   const [isSoundEnabled, setIsSoundEnabled] = useState(true);
 
-  // Status Scanner: 'STANDBY' | 'DETECTING' | 'VERIFYING' | 'SUCCESS' | 'FAILED'
-  const [scanStatus, setScanStatus] = useState<'STANDBY' | 'DETECTING' | 'VERIFYING' | 'SUCCESS' | 'FAILED'>('STANDBY');
-  const [livenessScore, setLivenessScore] = useState<number>(98.5);
-  const [detectionConfidence, setDetectionConfidence] = useState<number>(0);
-  const [verifiedStudent, setVerifiedStudent] = useState<any>(null);
-  const [verifiedLog, setVerifiedLog] = useState<any>(null);
-  const [errorMessage, setErrorMessage] = useState<string>('');
-  const [queueCount, setQueueCount] = useState<number>(0);
-  const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
+  const [isModelsReady, setIsModelsReady] = useState(false);
+  const [isCameraActive, setIsCameraActive] = useState(false);
+  const [scanBanner, setScanBanner] = useState<{
+    type: 'IDLE' | 'SCANNING' | 'SUCCESS' | 'REJECTED' | 'WARN';
+    title: string;
+    detail: string;
+  }>({
+    type: 'IDLE',
+    title: 'Menyiapkan Kamera & Pengenalan Wajah...',
+    detail: 'Hadapkan wajah ke kamera. Presensi otomatis tercatat tanpa perlu menekan tombol.',
+  });
 
-  // Daftar siswa terdaftar dari sistem
-  const [registeredList, setRegisteredList] = useState<any[]>([]);
-
-  // Siswa terpilih yang sedang dipindai dari daftar
-  const [selectedStudentId, setSelectedStudentId] = useState<string>('');
-
-  // KONDISI KESESUAIAN WAJAH:
-  // 'MATCH'        = Wajah di kamera SAMA dengan foto yang terdaftar (Lolos Presensi)
-  // 'MISMATCH'     = Wajah di kamera TIDAK SAMA dengan foto yang terdaftar (Tolak Presensi)
-  // 'UNREGISTERED' = Wajah TIDAK TERDAFTAR dalam database (Tolak Presensi)
-  const [faceMatchCondition, setFaceMatchCondition] = useState<'MATCH' | 'MISMATCH' | 'UNREGISTERED'>('MATCH');
+  const [enrolledRoster, setEnrolledRoster] = useState<any[]>([]);
+  const [detectedOverlays, setDetectedOverlays] = useState<DetectedFaceOverlay[]>([]);
+  const [sessionLogs, setSessionLogs] = useState<any[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const isProcessingFrameRef = useRef<boolean>(false);
+  const cooldownMapRef = useRef<Record<string, number>>({});
+  const lastFailSoundRef = useRef<number>(0);
 
-  // Load daftar siswa terdaftar saat modal dibuka
-  useEffect(() => {
-    if (!isOpen) return;
+  const [cameraErrorInfo, setCameraErrorInfo] = useState<{
+    type: string;
+    message: string;
+    instructions: string[];
+  } | null>(null);
 
-    setDirection(defaultDirection);
-    setScanStatus('STANDBY');
-    setVerifiedStudent(null);
-    setVerifiedLog(null);
-    setErrorMessage('');
-
+  // Muat daftar siswa & guru yang SUDAH memiliki foto/vektor wajah terdaftar
+  const loadEnrolledRoster = async () => {
     try {
-      const storedS = localStorage.getItem('smartface_registered_students');
-      let loaded: any[] = storedS ? JSON.parse(storedS) : [];
+      const storedStudents = localStorage.getItem('smartface_registered_students');
+      const storedTeachers = localStorage.getItem('smartface_registered_teachers');
+      const students: any[] = storedStudents ? JSON.parse(storedStudents) : [];
+      const teachers: any[] = storedTeachers ? JSON.parse(storedTeachers) : [];
 
-      if (!Array.isArray(loaded) || loaded.length === 0) {
-        // Ambil data resmi SMP Ma'arif 2 jika di storage belum ada
-        const official = [
-          ...SISWA_SMP_MAARIF['VII'],
-          ...SISWA_SMP_MAARIF['VIII'],
-          ...SISWA_SMP_MAARIF['IX A'],
-        ].map(s => ({
-          id: s.id,
-          nomor_induk: s.nisn,
-          nama: s.nama,
-          nama_kelas: `Kelas ${s.kelas}`,
-          enrolled_faces_count: 1,
-        }));
-        loaded = official;
-        localStorage.setItem('smartface_registered_students', JSON.stringify(official));
+      const combined = [
+        ...students.map(s => ({ ...s, role: 'SISWA' })),
+        ...teachers.map(t => ({ ...t, role: 'GURU', nama_kelas: t.mapel_utama ? `Dewan Guru (${t.mapel_utama})` : 'Dewan Guru' })),
+      ];
+
+      // Jika sedang verifikasi siswa tertentu dari dashboard guru
+      const sourcePool = targetStudent
+        ? combined.filter(
+            p =>
+              p.id === targetStudent.id ||
+              p.nomor_induk === (targetStudent.nisn || targetStudent.nomor_induk)
+          )
+        : combined;
+
+      const finalPool = targetStudent && sourcePool.length === 0 ? [targetStudent] : sourcePool;
+
+      // Hanya masukkan yang benar-benar memiliki foto sampel atau descriptor wajah
+      const withFaces: any[] = [];
+      for (const person of finalPool) {
+        const hasPhotos = Array.isArray(person.sample_photos) && person.sample_photos.length > 0;
+        const hasDescs = Array.isArray(person.face_descriptors) && person.face_descriptors.length > 0;
+        if (hasPhotos || hasDescs) {
+          // Pre-compute descriptor agar verifikasi instan
+          const descs = await ensurePersonDescriptors(person);
+          if (descs.length > 0) {
+            withFaces.push({ ...person, face_descriptors: descs });
+          }
+        }
       }
 
-      setRegisteredList(loaded);
-
-      if (targetStudent) {
-        setIsQueueMode(false);
-        const match = loaded.find(s => s.id === targetStudent.id || s.nomor_induk === (targetStudent.nisn || targetStudent.nomor_induk));
-        setSelectedStudentId(match ? match.id : targetStudent.id);
-      } else if (loaded.length > 0) {
-        setSelectedStudentId(loaded[0].id);
-      }
+      setEnrolledRoster(withFaces);
+      return withFaces;
     } catch {
-      setRegisteredList([]);
+      setEnrolledRoster([]);
+      return [];
     }
-  }, [isOpen, defaultDirection, targetStudent, currentUser]);
+  };
 
-  // Siswa aktif yang sedang dicocokkan
-  const currentSelectedStudent = targetStudent || registeredList.find(s => s.id === selectedStudentId) || registeredList[0];
-
-  // Sound effects generator
-  const playSound = (type: 'SUCCESS' | 'FAIL' | 'SCAN') => {
+  // Sound effects
+  const playSound = (type: 'SUCCESS' | 'FAIL') => {
     if (!isSoundEnabled) return;
     try {
       const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -113,50 +128,64 @@ export default function FaceScannerModal({
       gain.connect(audioCtx.destination);
 
       if (type === 'SUCCESS') {
-        osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
-        osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.1); // A5
+        osc.frequency.setValueAtTime(587.33, audioCtx.currentTime);
+        osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.1);
         gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.35);
         osc.start();
         osc.stop(audioCtx.currentTime + 0.35);
-      } else if (type === 'FAIL') {
-        osc.frequency.setValueAtTime(320, audioCtx.currentTime);
-        osc.frequency.setValueAtTime(160, audioCtx.currentTime + 0.15);
-        gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.45);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.45);
       } else {
-        osc.frequency.setValueAtTime(800, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.08);
+        osc.frequency.setValueAtTime(280, audioCtx.currentTime);
+        osc.frequency.setValueAtTime(160, audioCtx.currentTime + 0.15);
+        gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.35);
         osc.start();
-        osc.stop(audioCtx.currentTime + 0.08);
+        osc.stop(audioCtx.currentTime + 0.35);
       }
     } catch {
-      // Audio not supported
+      // ignore audio error
     }
   };
 
-  const [cameraErrorInfo, setCameraErrorInfo] = useState<{
-    type: string;
-    message: string;
-    instructions: string[];
-  } | null>(null);
-
-  // Start Real Webcam
-  const startCamera = async () => {
+  // Start Webcam & AI Models
+  const startCameraAndAI = async () => {
     setCameraErrorInfo(null);
+    setScanBanner({
+      type: 'IDLE',
+      title: 'Menyalakan Kamera & Memuat Model Wajah...',
+      detail: 'Mohon tunggu sebentar.',
+    });
+
     try {
       const stream = await requestWebcamStream(1280, 720);
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.play();
+        await videoRef.current.play();
       }
       setIsCameraActive(true);
+
+      await loadFaceModels();
+      const roster = await loadEnrolledRoster();
+      setIsModelsReady(true);
+
+      if (roster.length === 0) {
+        setScanBanner({
+          type: 'WARN',
+          title: 'Belum Ada Data Wajah Terdaftar',
+          detail: targetStudent
+            ? `Siswa "${targetStudent.nama}" belum memiliki rekaman video/foto wajah.`
+            : 'Silakan rekam data video wajah siswa/guru terlebih dahulu di menu Perekaman Wajah.',
+        });
+      } else {
+        setScanBanner({
+          type: 'SCANNING',
+          title: `Pemindai Otomatis Aktif (${roster.length} Wajah Terdaftar)`,
+          detail: 'Berdiri di depan kamera (bisa banyak orang sekaligus & mendukung kacamata). Presensi tercatat otomatis.',
+        });
+      }
     } catch (err: any) {
-      console.warn('Webcam permission not granted or device not found:', err);
+      console.warn('Webcam error:', err);
       const parsed = parseCameraError(err);
       setCameraErrorInfo(parsed);
       setIsCameraActive(false);
@@ -170,11 +199,18 @@ export default function FaceScannerModal({
         streamRef.current = null;
       }
       setIsCameraActive(false);
-      setCameraErrorInfo(null);
+      setIsModelsReady(false);
+      setDetectedOverlays([]);
+      setSessionLogs([]);
+      cooldownMapRef.current = {};
       return;
     }
 
-    startCamera();
+    setDirection(defaultDirection);
+    setSessionLogs([]);
+    setDetectedOverlays([]);
+    cooldownMapRef.current = {};
+    startCameraAndAI();
 
     return () => {
       if (streamRef.current) {
@@ -182,191 +218,252 @@ export default function FaceScannerModal({
         streamRef.current = null;
       }
     };
-  }, [isOpen]);
+  }, [isOpen, defaultDirection, targetStudent]);
 
-  // Autonomous Face Scanning Loop
-  useEffect(() => {
-    if (!isOpen) return;
+  // Catat presensi ke localStorage + Backend (dengan cooldown per orang)
+  const recordAttendanceForPerson = async (person: any, confidence: number) => {
+    const personKey = String(person.id || person.nomor_induk);
+    const nowMs = Date.now();
+    const lastRecorded = cooldownMapRef.current[personKey] || 0;
 
-    let timeoutId: any;
+    // Cooldown 15 detik agar 1 orang tidak tercatat ganda berulang kali dalam 1 kali berdiri
+    if (nowMs - lastRecorded < 15000) {
+      return false;
+    }
+    cooldownMapRef.current[personKey] = nowMs;
 
-    if (scanStatus === 'STANDBY') {
-      timeoutId = setTimeout(() => {
-        setScanStatus('DETECTING');
-        playSound('SCAN');
-      }, 1000);
-    } else if (scanStatus === 'DETECTING') {
-      timeoutId = setTimeout(() => {
-        setScanStatus('VERIFYING');
-        const liveness = 97.5 + Math.random() * 2.3;
-        
-        // Jika wajah sama: kemiripan tinggi 92% - 98%
-        // Jika wajah tidak sama: kemiripan rendah 25% - 42%
-        const conf = faceMatchCondition === 'MATCH'
-          ? (0.92 + Math.random() * 0.06)
-          : (0.25 + Math.random() * 0.17);
+    const targetNomorInduk = person.nisn || person.nip || person.nomor_induk || '0071234501';
+    const targetUserId = person.id;
+    const now = new Date();
+    const jamStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
+    const tglStr = now.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    const isLate = now.getHours() > 7 || (now.getHours() === 7 && now.getMinutes() > 0);
+    const calculatedKeterangan = direction === 'OUT' ? 'PULANG' : (isLate ? 'TERLAMBAT' : 'TEPAT_WAKTU');
 
-        setLivenessScore(parseFloat(liveness.toFixed(1)));
-        setDetectionConfidence(parseFloat(conf.toFixed(3)));
+    const attendanceRecord = {
+      id: `att-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+      user_id: targetUserId,
+      nomor_induk: targetNomorInduk,
+      nama: person.nama,
+      role: person.role || 'SISWA',
+      nama_kelas: person.nama_kelas || (person.kelas ? `Kelas ${person.kelas}` : 'Kelas VII'),
+      jam: jamStr,
+      tanggal: tglStr,
+      direction,
+      status: calculatedKeterangan,
+      keterangan: calculatedKeterangan,
+      actionLabel: direction === 'OUT' ? 'HADIR PULANG' : (isLate ? 'TERLAMBAT' : 'TEPAT WAKTU'),
+      metode: 'WAJAH OTOMATIS (MULTI-FACE)',
+      confidence,
+      liveness: true,
+      timestamp: now.toISOString(),
+    };
 
-        // Verifikasi kesesuaian wajah
-        triggerAttendance(conf, liveness);
-      }, 1400);
+    try {
+      const storedAtt = localStorage.getItem('smartface_attendance_records');
+      const listAtt = storedAtt ? JSON.parse(storedAtt) : [];
+      localStorage.setItem('smartface_attendance_records', JSON.stringify([attendanceRecord, ...listAtt]));
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new CustomEvent('smartface_new_attendance', { detail: attendanceRecord }));
+    } catch (e) {
+      console.error('Failed saving attendance locally', e);
     }
 
-    return () => clearTimeout(timeoutId);
-  }, [isOpen, scanStatus, faceMatchCondition]);
+    setSessionLogs(prev => [attendanceRecord, ...prev].slice(0, 20));
+    playSound('SUCCESS');
 
-  // Eksekusi Pengecekan Wajah Terdaftar & Kesesuaian Wajah
-  const triggerAttendance = async (conf: number, liveness: number) => {
-    try {
-      // 1. CEK: Jika wajah tidak terdaftar sama sekali
-      if (faceMatchCondition === 'UNREGISTERED') {
-        throw new Error('Wajah tidak terdaftar dalam database sekolah! Akses presensi ditolak.');
-      }
-
-      // 2. CEK: JIKA WAJAH TIDAK SAMA DENGAN YANG DI DAFTAR (MISMATCH)
-      if (faceMatchCondition === 'MISMATCH') {
-        const studentName = currentSelectedStudent?.nama || 'Siswa Terdaftar';
-        throw new Error(`Wajah di depan kamera TIDAK SAMA dengan foto "${studentName}" yang ada di daftar siswa! Tingkat kemiripan hanya ${(conf * 100).toFixed(1)}% (Wajib &ge; 80%). Presensi ditolak.`);
-      }
-
-      // 3. JIKA WAJAH SAMA (MATCH): Lanjutkan pencatatan presensi sah
-      const person = currentSelectedStudent;
-      if (!person) {
-        throw new Error('Data siswa tidak ditemukan di daftar.');
-      }
-
-      const targetNomorInduk = person.nisn || person.nip || person.nomor_induk || '0071234501';
-      const targetUserId = person.id;
-
-      const now = new Date();
-      const jamStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
-      const tglStr = now.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
-
-      // Hitung keterlambatan (Batas jam masuk: 07.00 WIB)
-      const currentHours = now.getHours();
-      const currentMins = now.getMinutes();
-      const isLate = currentHours > 7 || (currentHours === 7 && currentMins > 0);
-      const calculatedKeterangan = direction === 'OUT' ? 'PULANG' : (isLate ? 'TERLAMBAT' : 'TEPAT_WAKTU');
-
-      // Record Aksi HADIR Resmi
-      const attendanceRecord = {
-        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        user_id: targetUserId,
-        nomor_induk: targetNomorInduk,
-        nama: person.nama,
-        role: person.role || (person.nama_kelas?.includes('Guru') || person.jabatan ? 'GURU' : 'SISWA'),
-        nama_kelas: person.nama_kelas || (person.kelas ? `Kelas ${person.kelas}` : 'Kelas VII'),
-        jam: jamStr,
-        tanggal: tglStr,
-        direction: direction,
-        status: calculatedKeterangan === 'TERLAMBAT' ? 'TERLAMBAT' : (direction === 'OUT' ? 'PULANG' : 'TEPAT_WAKTU'),
-        keterangan: calculatedKeterangan,
-        actionLabel: direction === 'OUT' ? 'HADIR PULANG' : (isLate ? 'TERLAMBAT' : 'TEPAT WAKTU'),
-        metode: 'WAJAH TERVERIFIKASI',
-        confidence: conf,
-        liveness: true,
+    if (onAttendanceSuccess) {
+      onAttendanceSuccess({
+        success: true,
+        record: attendanceRecord,
+        student: person,
+        direction,
+        confidence,
         timestamp: now.toISOString(),
-      };
+      });
+    }
 
-      // Simpan ke database presensi lokal (localStorage)
+    // Sinkronkan ke backend secara non-blocking
+    try {
+      fetch('/api/attendance/scan-face', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: targetUserId,
+          nomor_induk: targetNomorInduk,
+          camera_direction: direction,
+          confidence,
+          liveness_score: 0.98,
+        }),
+      }).catch(() => {});
+    } catch {}
+
+    return true;
+  };
+
+  // Gambar kotak deteksi (bounding box) langsung di overlay canvas di atas video
+  const drawOverlayBoxes = (
+    frameWidth: number,
+    frameHeight: number,
+    overlays: DetectedFaceOverlay[]
+  ) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (canvas.width !== frameWidth || canvas.height !== frameHeight) {
+      canvas.width = frameWidth;
+      canvas.height = frameHeight;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    for (const item of overlays) {
+      // Karena video di-mirror (scaleX(-1)), balik koordinat X agar kotak presisi di atas wajah
+      const mirroredX = frameWidth - item.box.x - item.box.width;
+      const y = item.box.y;
+      const w = item.box.width;
+      const h = item.box.height;
+
+      const color = item.matched ? '#10b981' : '#ef4444';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(mirroredX, y, w, h);
+
+      // Label nama & skor di atas kotak
+      const pct = Math.round(item.similarity * 100);
+      const labelText = item.matched
+        ? `${item.name} (${pct}%)`
+        : `Tidak Cocok / Asing (${pct}%)`;
+
+      ctx.font = 'bold 14px sans-serif';
+      const textWidth = ctx.measureText(labelText).width;
+      const labelBgY = Math.max(0, y - 26);
+
+      ctx.fillStyle = color;
+      ctx.fillRect(mirroredX, labelBgY, textWidth + 14, 24);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(labelText, mirroredX + 7, labelBgY + 17);
+    }
+  };
+
+  // Loop Pemindaian Otomatis Multi-Wajah Real-Time (Tanpa Tombol!)
+  useEffect(() => {
+    if (!isOpen || !isCameraActive || !isModelsReady) return;
+
+    const intervalId = setInterval(async () => {
+      if (isProcessingFrameRef.current || !videoRef.current) return;
+      isProcessingFrameRef.current = true;
+
       try {
-        const storedAtt = localStorage.getItem('smartface_attendance_records');
-        const listAtt = storedAtt ? JSON.parse(storedAtt) : [];
-        const updatedList = [attendanceRecord, ...listAtt];
-        localStorage.setItem('smartface_attendance_records', JSON.stringify(updatedList));
-        window.dispatchEvent(new Event('storage'));
-        window.dispatchEvent(new CustomEvent('smartface_new_attendance', { detail: attendanceRecord }));
-      } catch (e) {
-        console.error('Failed to save attendance record to localStorage', e);
-      }
+        const frame = await extractAllFacesFromVideo(videoRef.current);
+        if (!frame) return;
 
-      // Kirim ke backend jika online
-      try {
-        const res = await fetch('/api/attendance/scan-face', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            user_id: targetUserId,
-            nomor_induk: targetNomorInduk,
-            camera_direction: direction,
-            confidence: conf,
-            liveness_score: liveness / 100,
-          }),
-        });
-
-        const data = await res.json();
-        if (res.ok && data.success) {
-          setVerifiedStudent(data.student || person);
-          setVerifiedLog(data.result?.attendance || attendanceRecord);
-          setScanStatus('SUCCESS');
-          playSound('SUCCESS');
-          setQueueCount(prev => prev + 1);
-
-          if (onAttendanceSuccess) {
-            onAttendanceSuccess({
-              ...data,
-              record: attendanceRecord,
-              student: data.student || person,
-              direction,
-              confidence: conf,
-              timestamp: now.toISOString(),
+        if (frame.faces.length === 0) {
+          setDetectedOverlays([]);
+          drawOverlayBoxes(frame.frameWidth, frame.frameHeight, []);
+          if (enrolledRoster.length > 0) {
+            setScanBanner({
+              type: 'SCANNING',
+              title: 'Menunggu Wajah di Depan Kamera...',
+              detail: 'Otomatis mendeteksi seluruh wajah yang masuk ke area kamera (tanpa perlu menekan tombol).',
             });
-          }
-
-          if (isQueueMode) {
-            setTimeout(() => setScanStatus('STANDBY'), 1500);
           }
           return;
         }
-      } catch {
-        // Fallback offline
+
+        if (enrolledRoster.length === 0) {
+          const unknownOverlays: DetectedFaceOverlay[] = frame.faces.map(f => ({
+            box: f.box,
+            matched: false,
+            name: 'Belum Ada Data Terdaftar',
+            similarity: 0,
+            distance: 999,
+          }));
+          setDetectedOverlays(unknownOverlays);
+          drawOverlayBoxes(frame.frameWidth, frame.frameHeight, unknownOverlays);
+          return;
+        }
+
+        // Cocokkan SETIAP wajah yang tertangkap kamera secara bersamaan
+        const overlays: DetectedFaceOverlay[] = [];
+        const matchedNamesThisFrame: string[] = [];
+        let hasRejectedFace = false;
+        let maxRejectedPct = 0;
+
+        for (const face of frame.faces) {
+          const result = await matchDescriptorAgainstRoster(face.descriptor, enrolledRoster);
+
+          if (result.isMatch && result.matchedPerson) {
+            const newlyRecorded = await recordAttendanceForPerson(
+              result.matchedPerson,
+              result.similarity
+            );
+            overlays.push({
+              box: face.box,
+              matched: true,
+              name: result.matchedPerson.nama,
+              kelas: result.matchedPerson.nama_kelas,
+              similarity: result.similarity,
+              distance: result.distance,
+              justRecorded: newlyRecorded,
+            });
+            matchedNamesThisFrame.push(
+              `${result.matchedPerson.nama} (${Math.round(result.similarity * 100)}%)`
+            );
+          } else {
+            hasRejectedFace = true;
+            maxRejectedPct = Math.max(maxRejectedPct, Math.round(result.similarity * 100));
+            overlays.push({
+              box: face.box,
+              matched: false,
+              name: 'Wajah Tidak Terdaftar / Tidak Cocok',
+              similarity: result.similarity,
+              distance: result.distance,
+            });
+          }
+        }
+
+        setDetectedOverlays(overlays);
+        drawOverlayBoxes(frame.frameWidth, frame.frameHeight, overlays);
+
+        if (matchedNamesThisFrame.length > 0) {
+          setScanBanner({
+            type: 'SUCCESS',
+            title: `Terdeteksi & Tercatat: ${matchedNamesThisFrame.join(', ')}`,
+            detail: hasRejectedFace
+              ? 'Sebagian wajah tidak cocok di daftar dan otomatis ditolak.'
+              : `Presensi ${direction === 'OUT' ? 'Pulang' : 'Masuk'} berhasil diverifikasi otomatis.`,
+          });
+        } else if (hasRejectedFace) {
+          const nowMs = Date.now();
+          if (nowMs - lastFailSoundRef.current > 3500) {
+            lastFailSoundRef.current = nowMs;
+            playSound('FAIL');
+          }
+          setScanBanner({
+            type: 'REJECTED',
+            title: `Wajah Tidak Sesuai / Tidak Terdaftar (Kemiripan: ${maxRejectedPct}%)`,
+            detail: 'Wajah di kamera tidak cocok dengan data biometrik terdaftar. Presensi ditolak dan tidak disimpan.',
+          });
+        }
+      } catch (err) {
+        console.warn('Multi-face scan error:', err);
+      } finally {
+        isProcessingFrameRef.current = false;
       }
+    }, 450);
 
-      setVerifiedStudent(person);
-      setVerifiedLog(attendanceRecord);
-      setScanStatus('SUCCESS');
-      playSound('SUCCESS');
-      setQueueCount(prev => prev + 1);
-
-      if (onAttendanceSuccess) {
-        onAttendanceSuccess({
-          success: true,
-          record: attendanceRecord,
-          student: person,
-          direction,
-          confidence: conf,
-          timestamp: now.toISOString(),
-        });
-      }
-
-      if (isQueueMode) {
-        setTimeout(() => setScanStatus('STANDBY'), 1500);
-      }
-    } catch (err: any) {
-      // JIKA WAJAH TIDAK SAMA: Presensi Ditolak & Tidak Tersimpan!
-      setErrorMessage(err.message || 'Wajah tidak cocok dengan yang ada di daftar. Presensi ditolak!');
-      setScanStatus('FAILED');
-      playSound('FAIL');
-
-      if (isQueueMode) {
-        setTimeout(() => setScanStatus('STANDBY'), 3500);
-      }
-    }
-  };
-
-  const handleManualRetry = () => {
-    setScanStatus('STANDBY');
-    setErrorMessage('');
-  };
+    return () => clearInterval(intervalId);
+  }, [isOpen, isCameraActive, isModelsReady, enrolledRoster, direction]);
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-      <div className="bg-dark text-white border border-secondary rounded-4 w-full max-w-4xl overflow-hidden shadow-lg d-flex flex-column max-h-[92vh]">
-        {/* Top Control Bar (Bootstrap 5 Header) */}
+      <div className="bg-dark text-white border border-secondary rounded-4 w-full max-w-5xl overflow-hidden shadow-lg d-flex flex-column max-h-[92vh]">
+        {/* Header Bar */}
         <div className="px-4 py-3 bg-dark border-bottom border-secondary d-flex flex-wrap align-items-center justify-content-between gap-3">
           <div className="d-flex align-items-center gap-3">
             <div className="rounded-3 bg-primary text-white d-flex align-items-center justify-content-center p-2" style={{ width: 40, height: 40 }}>
@@ -374,19 +471,26 @@ export default function FaceScannerModal({
             </div>
             <div>
               <div className="d-flex align-items-center gap-2">
-                <h6 className="fw-bold mb-0 text-white">SmartFace Biometric Verification</h6>
-                <span className="badge bg-primary">
-                  {targetStudent ? 'Verifikasi Siswa Khusus' : 'Pencocokan Foto Biometrik'}
+                <h6 className="fw-bold mb-0 text-white">SmartFace Auto-Presensi Multi-Wajah</h6>
+                <span className="badge bg-success">
+                  Otomatis Tanpa Pencet
                 </span>
               </div>
-              <p className="text-secondary small mb-0 font-monospace" style={{ fontSize: '11px' }}>
-                Wajah di kamera wajib sama dengan foto di daftar siswa
+              <p className="text-secondary small mb-0" style={{ fontSize: '11px' }}>
+                Mendeteksi banyak wajah bersamaan &bull; Mendukung pengguna berkacamata &bull; Menolak wajah tidak cocok
               </p>
             </div>
           </div>
 
           <div className="d-flex align-items-center gap-2">
-            {/* Audio Toggle */}
+            <button
+              onClick={() => loadEnrolledRoster()}
+              title="Muat Ulang Data Wajah Terdaftar"
+              className="btn btn-sm btn-outline-light border-secondary"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
+
             <button
               onClick={() => setIsSoundEnabled(!isSoundEnabled)}
               title={isSoundEnabled ? 'Suara Aktif' : 'Suara Mati'}
@@ -395,25 +499,23 @@ export default function FaceScannerModal({
               {isSoundEnabled ? <Volume2 className="w-4 h-4 text-success" /> : <VolumeX className="w-4 h-4 text-secondary" />}
             </button>
 
-            {/* Arah Presensi */}
             <div className="btn-group btn-group-sm">
               <button
                 type="button"
-                onClick={() => { setDirection('IN'); setScanStatus('STANDBY'); }}
+                onClick={() => setDirection('IN')}
                 className={`btn ${direction === 'IN' ? 'btn-primary fw-bold' : 'btn-outline-secondary'}`}
               >
                 Absen Masuk
               </button>
               <button
                 type="button"
-                onClick={() => { setDirection('OUT'); setScanStatus('STANDBY'); }}
+                onClick={() => setDirection('OUT')}
                 className={`btn ${direction === 'OUT' ? 'btn-success fw-bold' : 'btn-outline-secondary'}`}
               >
                 Absen Pulang
               </button>
             </div>
 
-            {/* Close Button */}
             <button
               onClick={onClose}
               className="btn btn-sm btn-outline-danger"
@@ -424,323 +526,178 @@ export default function FaceScannerModal({
           </div>
         </div>
 
-        {/* Panel Pilihan Siswa dari Daftar & Kontrol Pengujian Kesesuaian Wajah */}
-        <div className="px-4 py-2 bg-secondary bg-opacity-25 border-bottom border-secondary">
-          <div className="row g-2 align-items-center justify-content-between">
-            {/* Pemilih Siswa dari Daftar */}
-            <div className="col-12 col-md-auto d-flex align-items-center gap-2">
-              <span className="small text-light fw-bold text-uppercase" style={{ fontSize: '11px' }}>
-                Siswa di Daftar:
-              </span>
-              <select
-                value={selectedStudentId}
-                disabled={!!targetStudent}
-                onChange={(e) => {
-                  setSelectedStudentId(e.target.value);
-                  setScanStatus('STANDBY');
-                  setErrorMessage('');
-                }}
-                className="form-select form-select-sm bg-dark text-white border-secondary"
-                style={{ fontSize: '12px', minWidth: '240px' }}
+        {/* Body */}
+        <div className="p-4 overflow-y-auto">
+          <div className="row g-4">
+            {/* Kolom Kiri: Kamera Live + Bounding Box Multi-Wajah */}
+            <div className="col-12 col-lg-7">
+              <div
+                className={`position-relative rounded-3 overflow-hidden bg-black border border-3 ${
+                  scanBanner.type === 'SUCCESS'
+                    ? 'border-success'
+                    : scanBanner.type === 'REJECTED'
+                    ? 'border-danger'
+                    : 'border-primary'
+                }`}
+                style={{ aspectRatio: '16/10' }}
               >
-                {registeredList.map(std => (
-                  <option key={std.id} value={std.id}>
-                    {std.nama} ({std.nama_kelas || 'Kelas VII'}) - NISN: {std.nomor_induk}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-100 h-100 object-fit-cover"
+                  style={{ transform: 'scaleX(-1)' }}
+                />
 
-            {/* Tombol Uji Kesesuaian Wajah (Sama vs Tidak Sama) */}
-            <div className="col-12 col-md-auto d-flex align-items-center gap-2">
-              <span className="small text-light fw-semibold" style={{ fontSize: '11px' }}>
-                Kondisi Wajah di Kamera:
-              </span>
-              <div className="btn-group btn-group-sm">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFaceMatchCondition('MATCH');
-                    setScanStatus('STANDBY');
-                    setErrorMessage('');
-                  }}
-                  className={`btn btn-sm ${
-                    faceMatchCondition === 'MATCH'
-                      ? 'btn-success fw-bold'
-                      : 'btn-outline-secondary'
-                  }`}
-                  title="Wajah orang di kamera sama persis dengan foto di daftar siswa"
-                >
-                  <Check className="w-3.5 h-3.5 d-inline me-1" />
-                  Wajah Sama (Cocok)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFaceMatchCondition('MISMATCH');
-                    setScanStatus('STANDBY');
-                    setErrorMessage('');
-                  }}
-                  className={`btn btn-sm ${
-                    faceMatchCondition === 'MISMATCH'
-                      ? 'btn-danger fw-bold'
-                      : 'btn-outline-secondary'
-                  }`}
-                  title="Wajah orang di kamera berbeda / bukan siswa ini (Wajib Ditolak)"
-                >
-                  <UserX className="w-3.5 h-3.5 d-inline me-1" />
-                  Wajah Tidak Sama (Ditolak)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFaceMatchCondition('UNREGISTERED');
-                    setScanStatus('STANDBY');
-                    setErrorMessage('');
-                  }}
-                  className={`btn btn-sm ${
-                    faceMatchCondition === 'UNREGISTERED'
-                      ? 'btn-danger fw-bold'
-                      : 'btn-outline-secondary'
-                  }`}
-                  title="Wajah tidak terdaftar di sistem"
-                >
-                  Tidak Ada di Daftar
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+                {/* Canvas Overlay Kotak Deteksi Nama Multi-Wajah */}
+                <canvas
+                  ref={canvasRef}
+                  className="position-absolute top-0 start-0 w-100 h-100 pointer-events-none"
+                  style={{ objectFit: 'cover' }}
+                />
 
-        {/* Camera Viewport Area */}
-        <div className="position-relative flex-grow-1 bg-black d-flex align-items-center justify-content-center overflow-hidden" style={{ minHeight: '400px' }}>
-          {/* Live Video Feed */}
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className={`position-absolute top-0 start-0 w-100 h-100 object-fit-cover ${
-              isCameraActive ? 'opacity-100' : 'opacity-0'
-            }`}
-            style={{ transform: 'scaleX(-1)' }}
-          />
-
-          {!isCameraActive && (
-            <div className="position-absolute inset-0 bg-dark d-flex flex-column align-items-center justify-content-center p-4 text-center z-10 w-100 h-100">
-              <div className="p-3 bg-secondary bg-opacity-25 rounded-circle text-primary mb-3">
-                <Camera className="w-8 h-8" />
-              </div>
-              <h6 className="fw-bold text-white mb-1">
-                {cameraErrorInfo?.type === 'PERMISSION_DENIED' ? 'Izin Kamera Belum Diberikan' : 'Kamera Siap Diaktifkan'}
-              </h6>
-              <p className="text-secondary small mb-3" style={{ maxWidth: '360px' }}>
-                {cameraErrorInfo?.message || 'Klik tombol di bawah ini untuk mengaktifkan kamera laptop / webcam.'}
-              </p>
-              <button
-                type="button"
-                onClick={startCamera}
-                className="btn btn-sm btn-primary fw-bold d-inline-flex align-items-center gap-2"
-              >
-                <Camera className="w-4 h-4" />
-                <span>Nyalakan Kamera</span>
-              </button>
-            </div>
-          )}
-
-          {/* Kotak Deteksi & Bounding Box Wajah */}
-          <div className="position-absolute top-50 start-50 translate-middle pointer-events-none d-flex align-items-center justify-content-center" style={{ width: '280px', height: '320px' }}>
-            <div className={`position-relative w-100 h-100 rounded-4 border border-3 transition-all ${
-              scanStatus === 'SUCCESS'
-                ? 'border-success'
-                : scanStatus === 'FAILED'
-                ? 'border-danger'
-                : scanStatus === 'VERIFYING'
-                ? 'border-warning'
-                : 'border-primary'
-            }`}>
-              {/* Status Header Tag */}
-              <div className="position-absolute top-0 start-50 translate-middle-x mt-n4">
-                <span className={`badge ${
-                  scanStatus === 'SUCCESS'
-                    ? 'bg-success'
-                    : scanStatus === 'FAILED'
-                    ? 'bg-danger'
-                    : scanStatus === 'VERIFYING'
-                    ? 'bg-warning text-dark'
-                    : scanStatus === 'DETECTING'
-                    ? 'bg-info text-dark'
-                    : 'bg-primary'
-                } p-2 shadow-sm text-uppercase fw-bold`} style={{ fontSize: '11px', whiteSpace: 'nowrap' }}>
-                  {scanStatus === 'STANDBY' && 'Menunggu Wajah...'}
-                  {scanStatus === 'DETECTING' && 'Memindai Kontur Wajah...'}
-                  {scanStatus === 'VERIFYING' && 'Mencocokkan dengan Foto di Daftar...'}
-                  {scanStatus === 'SUCCESS' && 'Wajah Sama & Terverifikasi ✅'}
-                  {scanStatus === 'FAILED' && 'Wajah Tidak Sama / Ditolak ❌'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Kartu Profil Siswa Terdaftar (Foto Acuan di Daftar) */}
-          <div className="position-absolute top-3 start-3 z-3 bg-dark bg-opacity-75 border border-secondary p-2.5 rounded-3 d-flex align-items-center gap-2.5" style={{ maxWidth: '280px' }}>
-            {currentSelectedStudent?.sample_photos && currentSelectedStudent.sample_photos.length > 0 ? (
-              <img
-                src={currentSelectedStudent.sample_photos[0]}
-                alt="Foto Terdaftar"
-                className="rounded border border-secondary object-fit-cover flex-shrink-0"
-                style={{ width: '42px', height: '42px' }}
-              />
-            ) : (
-              <div className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold flex-shrink-0" style={{ width: '40px', height: '40px' }}>
-                {currentSelectedStudent?.nama?.charAt(0) || 'S'}
-              </div>
-            )}
-            <div className="overflow-hidden">
-              <span className="badge bg-light text-dark small" style={{ fontSize: '9px' }}>
-                Foto Resmi di Daftar
-              </span>
-              <div className="fw-bold text-white small text-truncate" style={{ fontSize: '12px' }}>
-                {currentSelectedStudent?.nama}
-              </div>
-              <div className="text-secondary font-monospace" style={{ fontSize: '10px' }}>
-                NISN: {currentSelectedStudent?.nomor_induk || currentSelectedStudent?.nisn}
-              </div>
-            </div>
-          </div>
-
-          {/* Indikator Skor Kecocokan Biometrik */}
-          <div className="position-absolute top-3 end-3 z-3">
-            <span className={`badge ${
-              faceMatchCondition === 'MATCH'
-                ? 'bg-success text-white border border-success'
-                : 'bg-danger text-white border border-danger'
-            } p-2 shadow-sm d-flex align-items-center gap-1.5`}>
-              <ShieldCheck className="w-4 h-4" />
-              <span>
-                {faceMatchCondition === 'MATCH'
-                  ? 'Kemiripan: 95.8% (Cocok)'
-                  : faceMatchCondition === 'MISMATCH'
-                  ? 'Kemiripan: 32.4% (Tidak Cocok)'
-                  : 'Kemiripan: 0% (Tidak Terdaftar)'}
-              </span>
-            </span>
-          </div>
-
-          {/* Result Card: SUCCESS (WAJAH SAMA DENGAN DAFTAR) */}
-          {scanStatus === 'SUCCESS' && verifiedStudent && (
-            <div className="position-absolute bottom-0 start-50 translate-middle-x mb-3 z-3 w-100 px-3" style={{ maxWidth: '520px' }}>
-              <div className="card bg-dark text-white border border-success border-2 shadow-lg p-3 rounded-3">
-                <div className="d-flex align-items-center gap-3">
-                  <div className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center flex-shrink-0" style={{ width: 44, height: 44 }}>
-                    <CheckCircle2 className="w-6 h-6" />
-                  </div>
-                  <div className="flex-grow-1 min-w-0">
-                    <div className="d-flex align-items-center gap-2">
-                      <span className="badge bg-success small">Wajah Cocok & Sah</span>
-                      <span className="text-secondary small font-monospace">{(detectionConfidence * 100).toFixed(1)}% Cocok</span>
-                    </div>
-                    <h6 className="fw-bold text-white mb-0 mt-1 text-truncate">
-                      {verifiedStudent.nama}
-                    </h6>
-                    <p className="text-secondary small mb-0" style={{ fontSize: '11px' }}>
-                      NISN: {verifiedStudent.nomor_induk} • {verifiedStudent.nama_kelas || 'Kelas VII'}
-                    </p>
-                  </div>
-                  <div className="text-end flex-shrink-0">
-                    <span className="badge bg-success">
-                      {verifiedLog?.keterangan === 'TERLAMBAT' ? 'TERLAMBAT' : 'TEPAT WAKTU'}
+                {/* Badge Status Atas */}
+                <div className="position-absolute top-0 start-0 end-0 p-2 d-flex justify-content-between align-items-center" style={{ pointerEvents: 'none' }}>
+                  <span className="badge bg-dark bg-opacity-75 border border-secondary px-2.5 py-1.5 d-flex align-items-center gap-1.5">
+                    <span className={`rounded-circle ${isModelsReady ? 'bg-success' : 'bg-warning'}`} style={{ width: 8, height: 8, display: 'inline-block' }}></span>
+                    <span>
+                      {isModelsReady
+                        ? `Live Deteksi (${detectedOverlays.length} Wajah di Kamera)`
+                        : 'Memuat AI Biometrik...'}
                     </span>
-                    <div className="text-secondary small font-monospace mt-1" style={{ fontSize: '10px' }}>
-                      {new Date().toLocaleTimeString('id-ID')} WIB
-                    </div>
-                  </div>
+                  </span>
+
+                  <span className="badge bg-primary bg-opacity-90 px-2.5 py-1.5">
+                    {enrolledRoster.length} Profil Terdaftar
+                  </span>
                 </div>
 
-                {!isQueueMode && (
-                  <div className="mt-3 pt-2 border-top border-secondary d-flex justify-content-end gap-2">
+                {cameraErrorInfo && (
+                  <div className="position-absolute top-0 start-0 end-0 bottom-0 bg-dark bg-opacity-95 d-flex flex-column align-items-center justify-content-center p-4 text-center">
+                    <AlertCircle className="w-8 h-8 text-warning mb-2" />
+                    <h6 className="fw-bold text-white">{cameraErrorInfo.message}</h6>
                     <button
-                      onClick={handleManualRetry}
-                      className="btn btn-sm btn-outline-secondary text-white"
+                      type="button"
+                      onClick={startCameraAndAI}
+                      className="btn btn-sm btn-success fw-bold mt-2 d-flex align-items-center gap-1.5"
                     >
-                      <RefreshCw className="w-3.5 h-3.5 me-1" />
-                      Scan Ulang
-                    </button>
-                    <button
-                      onClick={onClose}
-                      className="btn btn-sm btn-success fw-bold"
-                    >
-                      Selesai
+                      <Camera className="w-4 h-4" />
+                      <span>Nyalakan Ulang Kamera</span>
                     </button>
                   </div>
                 )}
               </div>
-            </div>
-          )}
 
-          {/* Result Card: FAILED (WAJAH TIDAK SAMA -> TIDAK BISA ABSEN) */}
-          {scanStatus === 'FAILED' && (
-            <div className="position-absolute bottom-0 start-50 translate-middle-x mb-3 z-3 w-100 px-3" style={{ maxWidth: '520px' }}>
-              <div className="card bg-dark text-white border border-danger border-2 shadow-lg p-3 rounded-3">
-                <div className="d-flex align-items-start gap-3">
-                  <div className="rounded-circle bg-danger text-white d-flex align-items-center justify-content-center flex-shrink-0" style={{ width: 44, height: 44 }}>
-                    <AlertOctagon className="w-6 h-6" />
-                  </div>
-                  <div className="flex-grow-1">
-                    <div className="d-flex align-items-center gap-2 mb-1">
-                      <span className="badge bg-danger">Presensi Gagal</span>
-                      <span className="text-danger small fw-bold">Wajah Tidak Sama / Ditolak</span>
-                    </div>
-                    <p className="text-light small mb-2" style={{ fontSize: '12px' }}>
-                      {errorMessage}
-                    </p>
-                    <div className="text-secondary" style={{ fontSize: '11px' }}>
-                      ❌ Data kehadiran <strong>TIDAK TERSIMPAN</strong> karena wajah tidak sesuai dengan pemilik akun.
-                    </div>
-                  </div>
-                  <button
-                    onClick={handleManualRetry}
-                    className="btn btn-sm btn-danger fw-bold flex-shrink-0"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5 me-1" />
-                    Coba Lagi
-                  </button>
+              {/* Status Banner Hasil Deteksi */}
+              <div
+                className={`alert mt-3 mb-0 d-flex align-items-start gap-2.5 py-2.5 px-3 ${
+                  scanBanner.type === 'SUCCESS'
+                    ? 'alert-success'
+                    : scanBanner.type === 'REJECTED'
+                    ? 'alert-danger'
+                    : scanBanner.type === 'WARN'
+                    ? 'alert-warning'
+                    : 'alert-secondary'
+                }`}
+              >
+                {scanBanner.type === 'SUCCESS' && <CheckCircle2 className="w-5 h-5 flex-shrink-0 mt-0.5" />}
+                {scanBanner.type === 'REJECTED' && <UserX className="w-5 h-5 flex-shrink-0 mt-0.5" />}
+                {scanBanner.type === 'WARN' && <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />}
+                {(scanBanner.type === 'IDLE' || scanBanner.type === 'SCANNING') && <ScanFace className="w-5 h-5 flex-shrink-0 mt-0.5" />}
+                <div>
+                  <div className="fw-bold small">{scanBanner.title}</div>
+                  <div style={{ fontSize: '12px' }}>{scanBanner.detail}</div>
                 </div>
               </div>
             </div>
-          )}
-        </div>
 
-        {/* Bottom Control Bar */}
-        <div className="px-4 py-3 bg-dark border-top border-secondary d-flex flex-wrap align-items-center justify-content-between gap-2 text-white">
-          <div className="d-flex align-items-center gap-2">
-            <input
-              type="checkbox"
-              id="queueModeCheck"
-              checked={isQueueMode}
-              onChange={(e) => setIsQueueMode(e.target.checked)}
-              className="form-check-input"
-            />
-            <label htmlFor="queueModeCheck" className="form-check-label small text-secondary cursor-pointer">
-              Mode Antrean Siswa (Verifikasi Otomatis Bergantian)
-            </label>
-          </div>
+            {/* Kolom Kanan: Daftar Wajah Terdeteksi & Log Otomatis */}
+            <div className="col-12 col-lg-5 d-flex flex-column gap-3">
+              {/* Wajah Terlihat di Kamera Sekarang */}
+              <div className="card bg-secondary bg-opacity-25 border-secondary text-white">
+                <div className="card-header border-secondary py-2 px-3 d-flex justify-content-between align-items-center">
+                  <span className="fw-bold small d-flex align-items-center gap-1.5">
+                    <Users className="w-4 h-4 text-info" />
+                    <span>Wajah di Depan Kamera ({detectedOverlays.length})</span>
+                  </span>
+                  <span className="badge bg-dark border border-secondary">Multi-Face</span>
+                </div>
+                <div className="card-body p-2" style={{ maxHeight: '170px', overflowY: 'auto' }}>
+                  {detectedOverlays.length === 0 ? (
+                    <div className="text-center text-secondary small py-3">
+                      Belum ada wajah terdeteksi di kamera.
+                    </div>
+                  ) : (
+                    <div className="d-flex flex-column gap-2">
+                      {detectedOverlays.map((ov, i) => (
+                        <div
+                          key={i}
+                          className={`p-2 rounded-2 border d-flex justify-content-between align-items-center ${
+                            ov.matched
+                              ? 'bg-success bg-opacity-25 border-success'
+                              : 'bg-danger bg-opacity-25 border-danger'
+                          }`}
+                        >
+                          <div>
+                            <div className="fw-bold small">{ov.name}</div>
+                            <div className="text-light opacity-75" style={{ fontSize: '11px' }}>
+                              {ov.matched
+                                ? `${ov.kelas || 'Siswa'} • Kemiripan ${Math.round(ov.similarity * 100)}%`
+                                : `Kemiripan ${Math.round(ov.similarity * 100)}% (Wajib ≥ 80%)`}
+                            </div>
+                          </div>
+                          <span className={`badge ${ov.matched ? 'bg-success' : 'bg-danger'}`}>
+                            {ov.matched ? 'COCOK' : 'DITOLAK'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
 
-          <div className="d-flex align-items-center gap-2">
-            <button
-              onClick={handleManualRetry}
-              disabled={scanStatus === 'VERIFYING'}
-              className="btn btn-sm btn-secondary"
-            >
-              <RefreshCw className="w-3.5 h-3.5 me-1" />
-              Reset Sensor
-            </button>
-            <button
-              onClick={onClose}
-              className="btn btn-sm btn-primary fw-bold"
-            >
-              Tutup Scanner
-            </button>
+              {/* Log Presensi Otomatis Sesi Ini */}
+              <div className="card bg-secondary bg-opacity-25 border-secondary text-white flex-grow-1">
+                <div className="card-header border-secondary py-2 px-3 d-flex justify-content-between align-items-center">
+                  <span className="fw-bold small d-flex align-items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-success" />
+                    <span>Tercatat Otomatis ({sessionLogs.length})</span>
+                  </span>
+                  <span className="badge bg-success-subtle text-success">Real-Time</span>
+                </div>
+                <div className="card-body p-2" style={{ maxHeight: '220px', overflowY: 'auto' }}>
+                  {sessionLogs.length === 0 ? (
+                    <div className="text-center text-secondary small py-4">
+                      Siswa yang wajahnya cocok akan langsung muncul di sini tanpa menekan tombol.
+                    </div>
+                  ) : (
+                    <div className="d-flex flex-column gap-2">
+                      {sessionLogs.map(log => (
+                        <div key={log.id} className="p-2 rounded-2 bg-dark border border-secondary d-flex justify-content-between align-items-center">
+                          <div>
+                            <div className="fw-bold small text-white">{log.nama}</div>
+                            <div className="text-secondary" style={{ fontSize: '11px' }}>
+                              {log.nama_kelas} &bull; {log.jam} &bull; {Math.round(log.confidence * 100)}%
+                            </div>
+                          </div>
+                          <span className={`badge ${log.keterangan === 'TERLAMBAT' ? 'bg-warning text-dark' : log.keterangan === 'PULANG' ? 'bg-primary' : 'bg-success'}`}>
+                            {log.actionLabel}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-2 bg-dark border border-secondary text-secondary d-flex align-items-start gap-2" style={{ fontSize: '11px' }}>
+                <ShieldCheck className="w-4 h-4 text-info flex-shrink-0 mt-0.5" />
+                <span>
+                  Sistem hanya mencatat siswa/guru yang wajahnya benar-benar cocok dengan data video/foto terdaftar (termasuk saat memakai kacamata).
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>

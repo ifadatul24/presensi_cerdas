@@ -3,7 +3,8 @@ import {
   Users, CheckCircle2, Clock, FileText, 
   ChevronRight, Activity, UserCheck, Plus, 
   BarChart3, Camera, UserPlus, ShieldCheck, Briefcase, GraduationCap,
-  Trash2, XCircle, UserX, CheckCheck, Search, Filter, RefreshCw
+  Trash2, XCircle, UserX, CheckCheck, Search, Filter, RefreshCw,
+  ArrowUpRight, Video, Pause, Play
 } from 'lucide-react';
 
 interface AdminDashboardProps {
@@ -293,6 +294,39 @@ export default function AdminDashboard({
   );
   const countTidakHadir = absentStudents.length;
 
+  // Live clock untuk kartu Time Tracker (Donezo style)
+  const [liveTimeStr, setLiveTimeStr] = useState<string>(() =>
+    new Date().toLocaleTimeString('id-ID', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  );
+  useEffect(() => {
+    const t = setInterval(() => {
+      setLiveTimeStr(
+        new Date().toLocaleTimeString('id-ID', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      );
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Persentase progres kehadiran untuk Semi-Circle Gauge
+  const totalPop = Math.max(1, countTepatWaktu + countTerlambat + countTidakHadir);
+  const pctHadir = Math.round(((countTepatWaktu + countTerlambat) / totalPop) * 100);
+  const pctTepat = Math.round((countTepatWaktu / totalPop) * 100);
+  const pctTerlambat = Math.round((countTerlambat / totalPop) * 100);
+  const arcTotal = 251.2; // pi * r (r=80)
+  const arcTepat = (pctTepat / 100) * arcTotal;
+  const arcTerlambat = (pctTerlambat / 100) * arcTotal;
+
+  // Data grafik mingguan (pill-shaped bars ala Donezo)
+  const weeklyBars = [
+    { day: 'S', pct: 58, type: 'striped' },
+    { day: 'S', pct: 76, type: 'solid' },
+    { day: 'R', pct: 68, type: 'mint', label: `${pctHadir}%` },
+    { day: 'K', pct: 92, type: 'dark' },
+    { day: 'J', pct: 72, type: 'striped' },
+    { day: 'S', pct: 54, type: 'striped' },
+    { day: 'M', pct: 46, type: 'striped' },
+  ];
+
   // Filter tampilan data presensi
   const filteredAttendance = attendanceRecords.filter(r => {
     // Role filter
@@ -339,134 +373,307 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* Hero Admin Header - Bootstrap Style */}
-      <div className="card shadow-sm border bg-white mb-4">
-        <div className="card-body p-4 p-md-5">
-          <div className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
-            <div>
-              <span className="badge bg-primary text-uppercase px-3 py-1 mb-2">
-                Portal Administrator Sekolah
+      {/* Top Title Row (Donezo Style) */}
+      <div className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 mb-4 pt-1">
+        <div>
+          <h2 className="fw-bold text-dark mb-1" style={{ fontSize: '28px', letterSpacing: '-0.02em' }}>
+            Dashboard
+          </h2>
+          <p className="text-muted small mb-0">
+            Pantau presensi wajah otomatis, rekap kehadiran, dan perizinan SMP Ma'arif 2 Pamekasan.
+          </p>
+        </div>
+
+        <div className="d-flex flex-wrap gap-2">
+          <button
+            onClick={onOpenEnrollment}
+            className="donezo-btn-emerald px-4 py-2 small d-flex align-items-center gap-1.5"
+          >
+            <Video className="w-4 h-4" />
+            <span>Perekaman Wajah</span>
+          </button>
+
+          <button
+            onClick={() => onOpenScanner('IN')}
+            className="donezo-btn-pill-outline px-4 py-2 small d-flex align-items-center gap-1.5"
+          >
+            <Camera className="w-4 h-4" />
+            <span>Absensi (Scan Wajah)</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Row 1: 4 Bento KPI Cards (1 Dark Emerald Gradient + 3 Crisp White) */}
+      <div className="row g-3 mb-4">
+        <div className="col-6 col-lg-3">
+          <div
+            onClick={() => setStatusFilter('ALL')}
+            className="donezo-hero-kpi p-3 p-sm-4 h-100 cursor-pointer"
+          >
+            <div className="d-flex justify-content-between align-items-center mb-3">
+              <span className="fw-semibold" style={{ fontSize: '14px', opacity: 0.92 }}>Total Presensi</span>
+              <span className="donezo-circle-arrow bg-white text-dark">
+                <ArrowUpRight className="w-4 h-4" />
               </span>
-              <h3 className="fw-bold text-dark mt-1 mb-1">
-                Pusat Kendali Presensi SmartFace 🛡️
-              </h3>
-              <p className="text-muted small mb-0">
-                Monitoring presensi real-time, manajemen hapus/rekap data, serta rekapitulasi status Tepat Waktu, Terlambat, dan Tidak Hadir.
-              </p>
             </div>
+            <div className="fw-bold mb-2" style={{ fontSize: '36px', lineHeight: '1' }}>
+              {attendanceRecords.length}
+            </div>
+            <div className="d-inline-flex align-items-center gap-1 px-2 py-0.5 rounded-pill" style={{ backgroundColor: 'rgba(255,255,255,0.16)', fontSize: '11px' }}>
+              <span>↑ {siswaWajah + guruWajah} Wajah Terdaftar</span>
+            </div>
+          </div>
+        </div>
 
-            <div className="d-flex flex-wrap gap-2">
-              <button
-                onClick={() => onNavigateTab('rbac_matrix')}
-                className="btn btn-outline-primary btn-sm fw-bold px-3 py-2 d-flex align-items-center gap-1.5 shadow-xs"
-                title="Kelola Peran & Hak Akses (RBAC)"
-              >
-                <ShieldCheck className="w-4 h-4 text-primary" />
-                <span>Hak Akses (RBAC)</span>
-              </button>
+        <div className="col-6 col-lg-3">
+          <div
+            onClick={() => setStatusFilter('TEPAT_WAKTU')}
+            className={`donezo-card p-3 p-sm-4 h-100 cursor-pointer ${statusFilter === 'TEPAT_WAKTU' ? 'border-success' : ''}`}
+          >
+            <div className="d-flex justify-content-between align-items-center mb-3">
+              <span className="fw-semibold text-dark" style={{ fontSize: '14px' }}>Tepat Waktu</span>
+              <span className="donezo-circle-arrow border text-dark bg-white">
+                <ArrowUpRight className="w-4 h-4" />
+              </span>
+            </div>
+            <div className="fw-bold text-dark mb-2" style={{ fontSize: '36px', lineHeight: '1' }}>
+              {countTepatWaktu}
+            </div>
+            <div className="text-muted" style={{ fontSize: '11px' }}>
+              Datang &le; 07.00 WIB
+            </div>
+          </div>
+        </div>
 
-              <button
-                onClick={() => onNavigateTab('students')}
-                className="btn btn-primary btn-sm fw-bold px-3 py-2 d-flex align-items-center gap-2"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>+ Daftarkan Siswa Baru</span>
-              </button>
+        <div className="col-6 col-lg-3">
+          <div
+            onClick={() => setStatusFilter('TERLAMBAT')}
+            className={`donezo-card p-3 p-sm-4 h-100 cursor-pointer ${statusFilter === 'TERLAMBAT' ? 'border-warning' : ''}`}
+          >
+            <div className="d-flex justify-content-between align-items-center mb-3">
+              <span className="fw-semibold text-dark" style={{ fontSize: '14px' }}>Terlambat</span>
+              <span className="donezo-circle-arrow border text-dark bg-white">
+                <ArrowUpRight className="w-4 h-4" />
+              </span>
+            </div>
+            <div className="fw-bold text-dark mb-2" style={{ fontSize: '36px', lineHeight: '1' }}>
+              {countTerlambat}
+            </div>
+            <div className="text-muted" style={{ fontSize: '11px' }}>
+              Datang &gt; 07.00 WIB
+            </div>
+          </div>
+        </div>
 
-              <button
-                onClick={() => onOpenScanner('IN')}
-                className="btn btn-outline-secondary btn-sm fw-bold px-3 py-2 d-flex align-items-center gap-2"
-              >
-                <Camera className="w-4 h-4" />
-                <span>Buka Scanner Wajah</span>
-              </button>
+        <div className="col-6 col-lg-3">
+          <div
+            onClick={() => setStatusFilter('TIDAK_HADIR')}
+            className={`donezo-card p-3 p-sm-4 h-100 cursor-pointer ${statusFilter === 'TIDAK_HADIR' ? 'border-danger' : ''}`}
+          >
+            <div className="d-flex justify-content-between align-items-center mb-3">
+              <span className="fw-semibold text-dark" style={{ fontSize: '14px' }}>Tidak Hadir</span>
+              <span className="donezo-circle-arrow border text-dark bg-white">
+                <ArrowUpRight className="w-4 h-4" />
+              </span>
+            </div>
+            <div className="fw-bold text-dark mb-2" style={{ fontSize: '36px', lineHeight: '1' }}>
+              {countTidakHadir}
+            </div>
+            <div className="text-muted" style={{ fontSize: '11px' }}>
+              Belum presensi hari ini
             </div>
           </div>
         </div>
       </div>
 
-      {/* 4 Kartu Keterangan Kehadiran: Tepat Waktu, Terlambat, Tidak Hadir, Pulang */}
+      {/* Row 2: Analitik Bar Chart + Reminders + Quick Unit List */}
       <div className="row g-3 mb-4">
-        {/* Tepat Waktu */}
-        <div className="col-6 col-lg-3">
-          <div 
-            onClick={() => setStatusFilter('TEPAT_WAKTU')}
-            className={`card shadow-sm h-100 border-start border-4 border-success cursor-pointer hover:shadow transition ${
-              statusFilter === 'TEPAT_WAKTU' ? 'bg-success-subtle' : 'bg-white'
-            }`}
-          >
-            <div className="card-body p-3">
-              <div className="d-flex justify-content-between align-items-center mb-1">
-                <span className="text-uppercase fw-bold text-muted small" style={{ fontSize: '11px' }}>Tepat Waktu</span>
-                <span className="badge bg-success-subtle text-success p-1.5 rounded-2">
-                  <CheckCircle2 className="w-4 h-4" />
-                </span>
-              </div>
-              <h3 className="fw-bold mb-0 text-success">{countTepatWaktu} Orang</h3>
-              <p className="small text-muted mb-0" style={{ fontSize: '11px' }}>Datang &le; 07.00 WIB</p>
+        <div className="col-12 col-lg-5">
+          <div className="donezo-card p-4 h-100 d-flex flex-column justify-content-between">
+            <div className="d-flex justify-content-between align-items-center mb-3">
+              <h6 className="fw-bold text-dark mb-0">Analitik Kehadiran</h6>
+              <span className="badge bg-light text-muted border rounded-pill px-2.5 py-1" style={{ fontSize: '11px' }}>Minggu Ini</span>
+            </div>
+            <div className="d-flex align-items-end justify-content-between gap-2 px-1" style={{ height: '165px' }}>
+              {weeklyBars.map((bar, i) => (
+                <div key={i} className="d-flex flex-column align-items-center flex-fill h-100 justify-content-end gap-2">
+                  {bar.label && (
+                    <span className="badge rounded-pill bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '10px' }}>
+                      {bar.label}
+                    </span>
+                  )}
+                  <div
+                    className={`w-100 rounded-pill ${bar.type === 'striped' ? 'donezo-striped-bar' : ''}`}
+                    style={{
+                      maxWidth: '38px',
+                      height: `${bar.pct}%`,
+                      backgroundColor:
+                        bar.type === 'dark' ? '#14532d' : bar.type === 'solid' ? '#1f7a4c' : bar.type === 'mint' ? '#5cb88a' : undefined,
+                    }}
+                  />
+                  <span className="text-muted fw-semibold" style={{ fontSize: '11px' }}>{bar.day}</span>
+                </div>
+              ))}
             </div>
           </div>
         </div>
 
-        {/* Terlambat */}
-        <div className="col-6 col-lg-3">
-          <div 
-            onClick={() => setStatusFilter('TERLAMBAT')}
-            className={`card shadow-sm h-100 border-start border-4 border-warning cursor-pointer hover:shadow transition ${
-              statusFilter === 'TERLAMBAT' ? 'bg-warning-subtle' : 'bg-white'
-            }`}
-          >
-            <div className="card-body p-3">
-              <div className="d-flex justify-content-between align-items-center mb-1">
-                <span className="text-uppercase fw-bold text-muted small" style={{ fontSize: '11px' }}>Terlambat</span>
-                <span className="badge bg-warning-subtle text-warning-emphasis p-1.5 rounded-2">
-                  <Clock className="w-4 h-4" />
-                </span>
+        <div className="col-12 col-md-6 col-lg-3">
+          <div className="donezo-card p-4 h-100 d-flex flex-column justify-content-between">
+            <div>
+              <h6 className="fw-bold text-dark mb-3">Pengingat</h6>
+              <div className="fw-bold text-dark mb-1" style={{ fontSize: '17px', lineHeight: '1.3' }}>
+                Presensi Masuk Pagi
               </div>
-              <h3 className="fw-bold mb-0 text-dark">{countTerlambat} Orang</h3>
-              <p className="small text-muted mb-0" style={{ fontSize: '11px' }}>Datang &gt; 07.00 WIB</p>
+              <div className="text-muted small mb-3">
+                Waktu: 06.30 - 07.00 WIB
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenScanner('IN')}
+              className="donezo-btn-emerald w-100 py-2.5 small d-flex align-items-center justify-content-center gap-2"
+            >
+              <Video className="w-4 h-4" />
+              <span>Mulai Scan Wajah</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="col-12 col-md-6 col-lg-4">
+          <div className="donezo-card p-4 h-100">
+            <div className="d-flex justify-content-between align-items-center mb-3">
+              <h6 className="fw-bold text-dark mb-0">Menu Cepat</h6>
+            </div>
+            <div className="d-flex flex-column gap-2.5">
+              {[
+                { label: 'Master Data Siswa', sub: `${totalSiswa} siswa terdaftar`, icon: GraduationCap, bg: '#e0f2fe', color: '#0369a1', action: () => onNavigateTab('students') },
+                { label: 'Master Dewan Guru', sub: `${totalGuru} guru resmi`, icon: Briefcase, bg: '#dcfce7', color: '#15803d', action: () => onNavigateTab('teachers') },
+                { label: 'Rekam Video Wajah', sub: '5 pose otomatis', icon: Video, bg: '#fef3c7', color: '#b45309', action: onOpenEnrollment },
+                { label: 'Hak Akses & RBAC', sub: '4 peran terverifikasi', icon: ShieldCheck, bg: '#ede9fe', color: '#6d28d9', action: () => onNavigateTab('rbac_matrix') },
+              ].map((item, i) => (
+                <div
+                  key={i}
+                  onClick={item.action}
+                  className="d-flex align-items-center gap-2.5 cursor-pointer rounded-3 p-1 hover:bg-light transition"
+                >
+                  <div className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0" style={{ width: '34px', height: '34px', backgroundColor: item.bg, color: item.color }}>
+                    <item.icon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="fw-bold text-dark text-truncate" style={{ fontSize: '13px', lineHeight: '1.2' }}>{item.label}</div>
+                    <div className="text-muted" style={{ fontSize: '11px' }}>{item.sub}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Row 3: Presensi Terkini + Semi-Circle Gauge + Live Time Tracker */}
+      <div className="row g-3 mb-4">
+        <div className="col-12 col-lg-5">
+          <div className="donezo-card p-4 h-100">
+            <div className="d-flex justify-content-between align-items-center mb-3">
+              <h6 className="fw-bold text-dark mb-0">Presensi Terkini</h6>
+            </div>
+            <div className="d-flex flex-column gap-2.5">
+              {attendanceRecords.slice(0, 4).map((rec) => {
+                const ket = getRecordKeterangan(rec);
+                const badgeCls =
+                  ket === 'TEPAT_WAKTU' ? 'bg-success-subtle text-success' :
+                  ket === 'TERLAMBAT' ? 'bg-warning-subtle text-warning-emphasis' :
+                  ket === 'PULANG' ? 'bg-primary-subtle text-primary' : 'bg-danger-subtle text-danger';
+                return (
+                  <div key={rec.id} className="d-flex align-items-center justify-content-between gap-2">
+                    <div className="d-flex align-items-center gap-2.5 min-w-0">
+                      <div
+                        className="rounded-circle d-flex align-items-center justify-content-center text-white fw-bold flex-shrink-0"
+                        style={{ width: '36px', height: '36px', fontSize: '13px', backgroundColor: rec.role === 'GURU' ? '#15803d' : '#14532d' }}
+                      >
+                        {rec.nama.charAt(0)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="fw-bold text-dark text-truncate" style={{ fontSize: '13px', lineHeight: '1.2' }}>{rec.nama}</div>
+                        <div className="text-muted text-truncate" style={{ fontSize: '11px' }}>{rec.nama_kelas || 'Kelas VII'} &bull; {rec.jam}</div>
+                      </div>
+                    </div>
+                    <span className={`badge rounded-pill px-2.5 py-1 flex-shrink-0 ${badgeCls}`} style={{ fontSize: '10px' }}>
+                      {ket === 'TEPAT_WAKTU' ? 'Tepat Waktu' : ket === 'TERLAMBAT' ? 'Terlambat' : ket === 'PULANG' ? 'Pulang' : 'Alpa'}
+                    </span>
+                  </div>
+                );
+              })}
+              {attendanceRecords.length === 0 && (
+                <div className="text-center text-muted small py-3">Belum ada presensi masuk.</div>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Tidak Hadir / Alpa */}
-        <div className="col-6 col-lg-3">
-          <div 
-            onClick={() => setStatusFilter('TIDAK_HADIR')}
-            className={`card shadow-sm h-100 border-start border-4 border-danger cursor-pointer hover:shadow transition ${
-              statusFilter === 'TIDAK_HADIR' ? 'bg-danger-subtle' : 'bg-white'
-            }`}
-          >
-            <div className="card-body p-3">
-              <div className="d-flex justify-content-between align-items-center mb-1">
-                <span className="text-uppercase fw-bold text-muted small" style={{ fontSize: '11px' }}>Tidak Hadir (Alpa)</span>
-                <span className="badge bg-danger-subtle text-danger p-1.5 rounded-2">
-                  <UserX className="w-4 h-4" />
-                </span>
+        <div className="col-12 col-md-6 col-lg-4">
+          <div className="donezo-card p-4 h-100 d-flex flex-column justify-content-between">
+            <h6 className="fw-bold text-dark mb-1">Progres Kehadiran</h6>
+            <div className="position-relative d-flex flex-column align-items-center justify-content-center my-2">
+              <svg viewBox="0 0 200 115" width="100%" style={{ maxWidth: '210px' }}>
+                <defs>
+                  <pattern id="donezoHatch" width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                    <line x1="0" y1="0" x2="0" y2="6" stroke="#cbd5e1" strokeWidth="2.5" />
+                  </pattern>
+                </defs>
+                <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="url(#donezoHatch)" strokeWidth="22" strokeLinecap="round" />
+                <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#14532d" strokeWidth="22" strokeLinecap="round" strokeDasharray={`${arcTepat} ${arcTotal}`} />
+                <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#2f9e66" strokeWidth="22" strokeLinecap="round" strokeDasharray={`${arcTerlambat} ${arcTotal}`} strokeDashoffset={-arcTepat} />
+              </svg>
+              <div className="position-absolute text-center" style={{ bottom: '6px' }}>
+                <div className="fw-bold text-dark" style={{ fontSize: '32px', lineHeight: '1' }}>{pctHadir}%</div>
+                <div className="text-muted" style={{ fontSize: '11px' }}>Tingkat Kehadiran</div>
               </div>
-              <h3 className="fw-bold mb-0 text-danger">{countTidakHadir} Siswa</h3>
-              <p className="small text-muted mb-0" style={{ fontSize: '11px' }}>Belum melakukan presensi</p>
+            </div>
+            <div className="d-flex justify-content-center gap-3 flex-wrap mt-1" style={{ fontSize: '11px' }}>
+              <span className="d-flex align-items-center gap-1 text-muted"><span className="rounded-circle" style={{ width: '8px', height: '8px', backgroundColor: '#14532d' }}></span>Tepat Waktu</span>
+              <span className="d-flex align-items-center gap-1 text-muted"><span className="rounded-circle" style={{ width: '8px', height: '8px', backgroundColor: '#2f9e66' }}></span>Terlambat</span>
+              <span className="d-flex align-items-center gap-1 text-muted"><span className="rounded-circle donezo-striped-bar border" style={{ width: '8px', height: '8px' }}></span>Tidak Hadir</span>
             </div>
           </div>
         </div>
 
-        {/* Sudah Pulang */}
-        <div className="col-6 col-lg-3">
-          <div 
-            onClick={() => setStatusFilter('PULANG')}
-            className={`card shadow-sm h-100 border-start border-4 border-primary cursor-pointer hover:shadow transition ${
-              statusFilter === 'PULANG' ? 'bg-primary-subtle' : 'bg-white'
-            }`}
-          >
-            <div className="card-body p-3">
-              <div className="d-flex justify-content-between align-items-center mb-1">
-                <span className="text-uppercase fw-bold text-muted small" style={{ fontSize: '11px' }}>Sudah Pulang</span>
-                <span className="badge bg-primary-subtle text-primary p-1.5 rounded-2">
-                  <CheckCheck className="w-4 h-4" />
-                </span>
+        <div className="col-12 col-md-6 col-lg-3">
+          <div className="donezo-tracker-card p-4 h-100 d-flex flex-column justify-content-between">
+            <svg className="position-absolute top-0 end-0 opacity-25 pointer-events-none" width="160" height="160" viewBox="0 0 140 140" fill="none">
+              <circle cx="110" cy="30" r="70" stroke="#86EFAC" strokeWidth="1.2" />
+              <circle cx="110" cy="30" r="50" stroke="#86EFAC" strokeWidth="1.2" />
+              <circle cx="110" cy="30" r="30" stroke="#86EFAC" strokeWidth="1.2" />
+            </svg>
+            <div className="position-relative">
+              <div className="text-white-50 fw-semibold small mb-2">Waktu Presensi</div>
+              <div className="fw-bold font-monospace text-white" style={{ fontSize: '28px', letterSpacing: '0.02em' }}>
+                {liveTimeStr}
               </div>
-              <h3 className="fw-bold mb-0 text-primary">{countPulang} Orang</h3>
-              <p className="small text-muted mb-0" style={{ fontSize: '11px' }}>Presensi kepulangan</p>
+              <div className="text-white-50 mt-1" style={{ fontSize: '11px' }}>
+                Sudah pulang: {countPulang} orang
+              </div>
+            </div>
+            <div className="position-relative d-flex align-items-center gap-2 mt-3">
+              <button
+                type="button"
+                onClick={() => onOpenScanner('IN')}
+                title="Scan Masuk"
+                className="btn btn-light rounded-circle d-inline-flex align-items-center justify-content-center"
+                style={{ width: '38px', height: '38px' }}
+              >
+                <Play className="w-4 h-4 text-dark" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenScanner('OUT')}
+                title="Scan Pulang"
+                className="btn btn-danger rounded-circle d-inline-flex align-items-center justify-content-center"
+                style={{ width: '38px', height: '38px' }}
+              >
+                <Pause className="w-4 h-4 text-white" />
+              </button>
             </div>
           </div>
         </div>
@@ -475,8 +682,8 @@ export default function AdminDashboard({
       {/* =============================================================
           TABEL DATA PRESENSI DI ADMIN (LENGKAP DENGAN HAPUS & KETERANGAN)
           ============================================================= */}
-      <div className="card shadow-sm border bg-white mb-4">
-        <div className="card-header bg-white border-bottom py-3">
+      <div className="donezo-card overflow-hidden mb-4">
+        <div className="card-header bg-white border-bottom p-4">
           <div className="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3">
             <div>
               <div className="d-flex align-items-center gap-2 mb-1">

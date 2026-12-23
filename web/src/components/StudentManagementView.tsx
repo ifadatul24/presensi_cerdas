@@ -1,10 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Users, Search, Trash2, Camera, CheckCircle2, 
-  AlertCircle, Download, Upload, RefreshCw, X
+  AlertCircle, Download, Upload, RefreshCw, X, Video
 } from 'lucide-react';
 import { requestWebcamStream, parseCameraError } from '../utils/camera';
-import { extractFaceDescriptorFromVideo, extractFaceDescriptorFromDataUrl } from '../utils/faceRecognition';
+import {
+  extractFaceDescriptorFromDataUrl,
+  analyzeVideoPoseAndExpression
+} from '../utils/faceRecognition';
+
+const GUIDED_VIDEO_POSES = [
+  { key: 'FRONTAL', label: '1. Hadap Depan' },
+  { key: 'TURN_RIGHT', label: '2. Noleh Kanan' },
+  { key: 'TURN_LEFT', label: '3. Noleh Kiri' },
+  { key: 'SMILE', label: '4. Senyum' },
+  { key: 'BLINK', label: '5. Berkedip' },
+] as const;
 
 export interface StudentItem {
   id: string;
@@ -37,9 +48,20 @@ export default function StudentManagementView() {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedClassFilter, setSelectedClassFilter] = useState('ALL');
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [isRecordingVideo, setIsRecordingVideo] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [capturedSamples, setCapturedSamples] = useState<string[]>([]);
   const [capturedDescriptors, setCapturedDescriptors] = useState<number[][]>([]);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [videoPoseIndex, setVideoPoseIndex] = useState<number>(0);
+  const [videoPoseHint, setVideoPoseHint] = useState<string>('Klik "Rekam Wajah" untuk mulai rekam video (Depan, Noleh Kanan/Kiri, Senyum, Berkedip)');
+  const baselineEarRef = useRef<number>(0.29);
+  const earSamplesRef = useRef<number[]>([]);
+  const poseHoldRef = useRef<number>(0);
+  const isPoseBusyRef = useRef<boolean>(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
 
   // Form State
   const [formNama, setFormNama] = useState('');
@@ -119,7 +141,73 @@ export default function StudentManagementView() {
     }
   };
 
+  const stopMediaRecorder = () => {
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    } catch {}
+    setIsRecordingVideo(false);
+  };
+
+  const startMediaRecorder = () => {
+    if (!streamRef.current) {
+      setCameraError('Nyalakan kamera terlebih dahulu sebelum merekam video.');
+      return;
+    }
+    setCameraError(null);
+    setCapturedSamples([]);
+    setCapturedDescriptors([]);
+    setVideoPoseIndex(0);
+    setRecordingSeconds(0);
+    poseHoldRef.current = 0;
+    setRecordedVideoUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+
+    try {
+      if (typeof MediaRecorder !== 'undefined') {
+        recordedChunksRef.current = [];
+        const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+          ? 'video/webm;codecs=vp8'
+          : MediaRecorder.isTypeSupported('video/webm')
+          ? 'video/webm'
+          : '';
+        const recorder = mimeType
+          ? new MediaRecorder(streamRef.current, { mimeType })
+          : new MediaRecorder(streamRef.current);
+
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) {
+            recordedChunksRef.current.push(e.data);
+          }
+        };
+
+        recorder.onstop = () => {
+          if (recordedChunksRef.current.length > 0) {
+            const blob = new Blob(recordedChunksRef.current, { type: mimeType || 'video/webm' });
+            const url = URL.createObjectURL(blob);
+            setRecordedVideoUrl(prev => {
+              if (prev) URL.revokeObjectURL(prev);
+              return url;
+            });
+          }
+        };
+
+        mediaRecorderRef.current = recorder;
+        recorder.start(250);
+      }
+    } catch (err) {
+      console.warn('MediaRecorder fallback:', err);
+    }
+
+    setIsRecordingVideo(true);
+    setVideoPoseHint('1/5 Hadapkan wajah lurus ke kamera...');
+  };
+
   const stopCamera = () => {
+    stopMediaRecorder();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(track => track.stop());
       streamRef.current = null;
@@ -134,43 +222,105 @@ export default function StudentManagementView() {
     };
   }, []);
 
-  // Ambil Jepretan Wajah dari Kamera
-  const handleCaptureSnapshot = async (isModal: boolean = false) => {
-    setCameraError(null);
-    const targetVideo = isModal ? modalVideoRef.current : videoRef.current;
-    let snapshotUrl = '';
-    if (targetVideo) {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = targetVideo.videoWidth || 640;
-        canvas.height = targetVideo.videoHeight || 480;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(targetVideo, 0, 0, canvas.width, canvas.height);
-          snapshotUrl = canvas.toDataURL('image/jpeg', 0.85);
-        }
-      } catch {
-        snapshotUrl = '';
-      }
-    }
+  // Timer perekaman video
+  useEffect(() => {
+    if (!isRecordingVideo) return;
+    const t = setInterval(() => {
+      setRecordingSeconds(s => s + 1);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [isRecordingVideo]);
 
-    if (!snapshotUrl) {
-      setCameraError('Kamera belum siap. Pastikan kamera menyala sebelum merekam wajah.');
+  // Rekam Video Wajah Otomatis Terpandu (Depan -> Noleh Kanan -> Noleh Kiri -> Senyum -> Berkedip)
+  useEffect(() => {
+    if (!isCameraActive || !isRecordingVideo) {
       return;
     }
 
-    // Ekstrak vektor wajah biometrik nyata
-    try {
-      const liveFace = await extractFaceDescriptorFromVideo(targetVideo);
-      if (!liveFace) {
-        setCameraError('Wajah tidak terdeteksi di depan kamera! Posisikan wajah jelas menghadap kamera.');
-        return;
+    if (capturedSamples.length >= GUIDED_VIDEO_POSES.length) {
+      setVideoPoseHint('Rekam Video Selesai (Depan, Noleh Kanan, Noleh Kiri, Senyum, Berkedip)');
+      stopMediaRecorder();
+      return;
+    }
+
+    const intervalId = setInterval(async () => {
+      const targetVideo = selectedStudentForEnroll ? modalVideoRef.current : videoRef.current;
+      if (isPoseBusyRef.current || !targetVideo || targetVideo.readyState < 2) return;
+      isPoseBusyRef.current = true;
+
+      try {
+        const analysis = await analyzeVideoPoseAndExpression(targetVideo, baselineEarRef.current);
+        if (!analysis) {
+          setVideoPoseHint('Arahkan wajah ke kamera selama merekam video...');
+          poseHoldRef.current = 0;
+          return;
+        }
+
+        const activePose = GUIDED_VIDEO_POSES[videoPoseIndex];
+        if (!activePose) return;
+
+        if (activePose.key !== 'BLINK' && analysis.ear > 0.23) {
+          earSamplesRef.current.push(analysis.ear);
+          if (earSamplesRef.current.length > 10) earSamplesRef.current.shift();
+          baselineEarRef.current =
+            earSamplesRef.current.reduce((a, b) => a + b, 0) / earSamplesRef.current.length;
+        }
+
+        let matched = false;
+        if (activePose.key === 'FRONTAL') {
+          matched = analysis.isFrontal;
+          setVideoPoseHint(matched ? '1/5 Hadap Depan terekam ✓' : '1/5 Hadapkan wajah lurus ke kamera...');
+        } else if (activePose.key === 'TURN_RIGHT') {
+          matched = analysis.isTurnRight;
+          setVideoPoseHint(matched ? '2/5 Noleh Kanan terekam ✓' : '2/5 Silakan noleh ke kanan...');
+        } else if (activePose.key === 'TURN_LEFT') {
+          matched = analysis.isTurnLeft;
+          setVideoPoseHint(matched ? '3/5 Noleh Kiri terekam ✓' : '3/5 Silakan noleh ke kiri...');
+        } else if (activePose.key === 'SMILE') {
+          matched = analysis.isSmiling;
+          setVideoPoseHint(matched ? '4/5 Senyum terekam ✓' : '4/5 Silakan tersenyum...');
+        } else if (activePose.key === 'BLINK') {
+          matched = analysis.isBlinking;
+          setVideoPoseHint(matched ? '5/5 Berkedip terekam ✓' : '5/5 Silakan berkedip 1x...');
+        }
+
+        if (matched) {
+          poseHoldRef.current += 1;
+          const needHold = activePose.key === 'BLINK' ? 1 : 2;
+          if (poseHoldRef.current >= needHold) {
+            poseHoldRef.current = 0;
+            setCapturedSamples(prev => (prev.length >= GUIDED_VIDEO_POSES.length ? prev : [...prev, analysis.snapshotDataUrl]));
+            setCapturedDescriptors(prev => (prev.length >= GUIDED_VIDEO_POSES.length ? prev : [...prev, analysis.descriptor]));
+            setVideoPoseIndex(prev => Math.min(GUIDED_VIDEO_POSES.length - 1, prev + 1));
+          }
+        } else {
+          poseHoldRef.current = 0;
+        }
+      } catch {
+        // ignore frame errors
+      } finally {
+        isPoseBusyRef.current = false;
       }
-      setCapturedSamples(prev => [...prev, liveFace.snapshotDataUrl || snapshotUrl]);
-      setCapturedDescriptors(prev => [...prev, liveFace.descriptor]);
-    } catch {
-      // Fallback bila model masih memuat: simpan foto dan ekstrak saat simpan
-      setCapturedSamples(prev => [...prev, snapshotUrl]);
+    }, 350);
+
+    return () => clearInterval(intervalId);
+  }, [isCameraActive, isRecordingVideo, videoPoseIndex, capturedSamples.length, selectedStudentForEnroll]);
+
+  // Tombol Rekam Wajah -> Mulai / Stop Rekam Video
+  const handleToggleVideoRecording = () => {
+    if (!isCameraActive) {
+      setCameraError('Nyalakan kamera terlebih dahulu.');
+      return;
+    }
+    if (isRecordingVideo) {
+      stopMediaRecorder();
+      setVideoPoseHint(
+        capturedSamples.length > 0
+          ? `Rekaman video dihentikan (${capturedSamples.length} pose terekam).`
+          : 'Rekaman video dihentikan.'
+      );
+    } else {
+      startMediaRecorder();
     }
   };
 
@@ -250,13 +400,19 @@ export default function StudentManagementView() {
     setFormNisn('');
     setCapturedSamples([]);
     setCapturedDescriptors([]);
+    setVideoPoseIndex(0);
+    setRecordingSeconds(0);
+    setRecordedVideoUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
   };
 
-  // Simpan Rekam Ulang Wajah untuk Siswa Terpilih
+  // Simpan Rekam Ulang Video Wajah untuk Siswa Terpilih
   const handleSaveEnrollmentOnly = async () => {
     if (!selectedStudentForEnroll) return;
     if (capturedSamples.length === 0) {
-      alert('Mohon rekam minimal 1 foto sampel wajah terlebih dahulu.');
+      alert('Mohon rekam video wajah terlebih dahulu.');
       return;
     }
 
@@ -286,6 +442,12 @@ export default function StudentManagementView() {
     stopCamera();
     setCapturedSamples([]);
     setCapturedDescriptors([]);
+    setVideoPoseIndex(0);
+    setRecordingSeconds(0);
+    setRecordedVideoUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setSelectedStudentForEnroll(null);
   };
 
@@ -360,8 +522,8 @@ export default function StudentManagementView() {
         <div className="col-12 col-lg-5">
           <div className="card shadow-sm border bg-white mb-4">
             <div className="card-header bg-white py-3 border-bottom">
-              <h5 className="fw-bold mb-0 text-dark">Perekaman Wajah & Input Siswa</h5>
-              <small className="text-muted">Nyalakan kamera, ambil foto sampel wajah, dan simpan data siswa.</small>
+              <h5 className="fw-bold mb-0 text-dark">Perekaman Video Wajah & Input Siswa</h5>
+              <small className="text-muted">Nyalakan kamera, rekam video wajah (hadap depan, noleh kanan/kiri, senyum, berkedip), dan simpan data siswa.</small>
             </div>
 
             <div className="card-body p-3">
@@ -390,6 +552,18 @@ export default function StudentManagementView() {
                   </div>
                 )}
 
+                {isRecordingVideo && (
+                  <div className="position-absolute top-0 start-0 m-2 badge bg-danger d-flex align-items-center gap-1 z-2">
+                    <span>● REC 00:{String(recordingSeconds).padStart(2, '0')}</span>
+                  </div>
+                )}
+
+                {isCameraActive && !cameraError && (
+                  <div className="position-absolute bottom-0 start-0 end-0 bg-dark bg-opacity-75 text-white px-2 py-1.5 small text-center z-1">
+                    {videoPoseHint}
+                  </div>
+                )}
+
                 {cameraError && (
                   <div className="position-absolute bottom-0 start-0 end-0 bg-danger text-white p-2 small text-center z-2">
                     {cameraError}
@@ -410,35 +584,54 @@ export default function StudentManagementView() {
 
                 <button
                   type="button"
-                  onClick={() => handleCaptureSnapshot(false)}
+                  onClick={handleToggleVideoRecording}
                   disabled={!isCameraActive}
-                  className="btn btn-warning flex-fill fw-bold"
+                  className={`btn ${isRecordingVideo ? 'btn-danger' : 'btn-warning'} flex-fill fw-bold`}
                 >
-                  Rekam Wajah {capturedSamples.length > 0 && `(${capturedSamples.length})`}
+                  <Video className="w-4 h-4 d-inline me-1" />
+                  {isRecordingVideo ? `Stop Rekam (${capturedSamples.length}/5)` : `Rekam Wajah${capturedSamples.length > 0 ? ` (${capturedSamples.length})` : ''}`}
                 </button>
               </div>
 
-              {/* Tampilan Sampel Foto Wajah Terjepret */}
-              {capturedSamples.length > 0 && (
+              {/* Tampilan Rekaman Video Wajah Tersimpan */}
+              {(recordedVideoUrl || capturedSamples.length > 0) && (
                 <div className="mb-3 p-2 bg-light rounded border">
                   <div className="d-flex align-items-center justify-content-between mb-2">
-                    <small className="fw-bold text-dark">{capturedSamples.length} Foto Wajah Tersimpan</small>
+                    <small className="fw-bold text-dark">Video Wajah Tersimpan ({capturedSamples.length} Pose)</small>
                     <button 
                       type="button" 
-                      onClick={() => setCapturedSamples([])}
+                      onClick={() => {
+                        stopMediaRecorder();
+                        setCapturedSamples([]);
+                        setCapturedDescriptors([]);
+                        setVideoPoseIndex(0);
+                        setRecordingSeconds(0);
+                        setRecordedVideoUrl(prev => {
+                          if (prev) URL.revokeObjectURL(prev);
+                          return null;
+                        });
+                      }}
                       className="btn btn-link btn-sm text-danger text-decoration-none p-0"
                     >
-                      Hapus Foto
+                      Hapus Video
                     </button>
                   </div>
+                  {recordedVideoUrl && (
+                    <video
+                      src={recordedVideoUrl}
+                      controls
+                      className="w-100 rounded border bg-black mb-2"
+                      style={{ maxHeight: '140px' }}
+                    />
+                  )}
                   <div className="d-flex gap-2 overflow-auto pb-1">
                     {capturedSamples.map((photo, i) => (
                       <img 
                         key={i} 
                         src={photo} 
-                        alt={`Sample ${i + 1}`} 
+                        alt={`Pose ${i + 1}`} 
                         className="rounded border" 
-                        style={{ width: '60px', height: '60px', objectFit: 'cover' }} 
+                        style={{ width: '56px', height: '56px', objectFit: 'cover' }} 
                       />
                     ))}
                   </div>
@@ -700,17 +893,38 @@ export default function StudentManagementView() {
                       <p className="small mb-0">Menyalakan kamera...</p>
                     </div>
                   )}
+                  {isRecordingVideo && (
+                    <div className="position-absolute top-0 start-0 m-2 badge bg-danger">
+                      ● REC 00:{String(recordingSeconds).padStart(2, '0')}
+                    </div>
+                  )}
+                  {isCameraActive && (
+                    <div className="position-absolute bottom-0 start-0 end-0 bg-dark bg-opacity-75 text-white px-2 py-1.5 small text-center">
+                      {videoPoseHint}
+                    </div>
+                  )}
                 </div>
 
                 <div className="d-flex gap-2 mb-3">
                   <button
                     type="button"
-                    onClick={() => handleCaptureSnapshot(true)}
-                    className="btn btn-warning flex-fill fw-bold"
+                    onClick={handleToggleVideoRecording}
+                    disabled={!isCameraActive}
+                    className={`btn ${isRecordingVideo ? 'btn-danger' : 'btn-warning'} flex-fill fw-bold`}
                   >
-                    Ambil Foto Wajah {capturedSamples.length > 0 && `(${capturedSamples.length})`}
+                    <Video className="w-4 h-4 d-inline me-1" />
+                    {isRecordingVideo ? `Stop Rekam Video (${capturedSamples.length}/5)` : `Rekam Video Wajah${capturedSamples.length > 0 ? ` (${capturedSamples.length})` : ''}`}
                   </button>
                 </div>
+
+                {recordedVideoUrl && (
+                  <video
+                    src={recordedVideoUrl}
+                    controls
+                    className="w-100 rounded border bg-black mb-2"
+                    style={{ maxHeight: '140px' }}
+                  />
+                )}
 
                 {capturedSamples.length > 0 && (
                   <div className="d-flex gap-2 overflow-auto pb-2">
@@ -718,7 +932,7 @@ export default function StudentManagementView() {
                       <img 
                         key={i} 
                         src={photo} 
-                        alt={`Sample ${i + 1}`} 
+                        alt={`Pose ${i + 1}`} 
                         className="rounded border" 
                         style={{ width: '50px', height: '50px', objectFit: 'cover' }} 
                       />
@@ -743,7 +957,7 @@ export default function StudentManagementView() {
                   onClick={handleSaveEnrollmentOnly}
                   className="btn btn-primary fw-bold"
                 >
-                  Simpan Foto Wajah
+                  Simpan Video Wajah
                 </button>
               </div>
             </div>

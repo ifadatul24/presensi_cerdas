@@ -2,10 +2,22 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Users, Plus, Search, Trash2, Camera, CheckCircle2,
   AlertCircle, ShieldCheck, Sparkles, Filter, RefreshCw,
-  GraduationCap, UserPlus, X, Check, Image as ImageIcon,
+  GraduationCap, UserPlus, X, Check, Video,
   BookOpen, Award, Briefcase, Phone
 } from 'lucide-react';
 import { requestWebcamStream, parseCameraError } from '../utils/camera';
+import {
+  analyzeVideoPoseAndExpression,
+  extractFaceDescriptorFromDataUrl
+} from '../utils/faceRecognition';
+
+const TEACHER_VIDEO_POSES = [
+  { key: 'FRONTAL', label: '1. Hadap Depan' },
+  { key: 'TURN_RIGHT', label: '2. Noleh Kanan' },
+  { key: 'TURN_LEFT', label: '3. Noleh Kiri' },
+  { key: 'SMILE', label: '4. Senyum' },
+  { key: 'BLINK', label: '5. Berkedip' },
+] as const;
 
 export interface TeacherItem {
   id: string;
@@ -18,6 +30,7 @@ export interface TeacherItem {
   email?: string;
   enrolled_faces_count: number;
   sample_photos?: string[];
+  face_descriptors?: number[][];
   status_kepegawaian: 'TETAP' | 'KONTRAK' | 'HONORER';
 }
 
@@ -59,9 +72,22 @@ export default function TeacherManagementView() {
   const [searchTerm, setSearchTerm] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [isRecordingVideo, setIsRecordingVideo] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [capturedSamples, setCapturedSamples] = useState<string[]>([]);
+  const [capturedDescriptors, setCapturedDescriptors] = useState<number[][]>([]);
+  const [videoPoseIndex, setVideoPoseIndex] = useState(0);
+  const [videoPoseHint, setVideoPoseHint] = useState('Klik "Mulai Rekam Video" (Depan, Noleh Kanan/Kiri, Senyum, Berkedip)');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraInstructions, setCameraInstructions] = useState<string[]>([]);
+
+  const baselineEarRef = useRef<number>(0.29);
+  const earSamplesRef = useRef<number[]>([]);
+  const poseHoldRef = useRef<number>(0);
+  const isPoseBusyRef = useRef<boolean>(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
 
   // Form State Tambah Guru
   const [formNama, setFormNama] = useState('');
@@ -103,7 +129,63 @@ export default function TeacherManagementView() {
     }
   };
 
+  const stopMediaRecorder = () => {
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    } catch {}
+    setIsRecordingVideo(false);
+  };
+
+  const startMediaRecorder = () => {
+    if (!streamRef.current) return;
+    setCapturedSamples([]);
+    setCapturedDescriptors([]);
+    setVideoPoseIndex(0);
+    setRecordingSeconds(0);
+    poseHoldRef.current = 0;
+    setRecordedVideoUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+
+    try {
+      if (typeof MediaRecorder !== 'undefined') {
+        recordedChunksRef.current = [];
+        const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+          ? 'video/webm;codecs=vp8'
+          : MediaRecorder.isTypeSupported('video/webm')
+          ? 'video/webm'
+          : '';
+        const recorder = mimeType
+          ? new MediaRecorder(streamRef.current, { mimeType })
+          : new MediaRecorder(streamRef.current);
+
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) recordedChunksRef.current.push(e.data);
+        };
+        recorder.onstop = () => {
+          if (recordedChunksRef.current.length > 0) {
+            const blob = new Blob(recordedChunksRef.current, { type: mimeType || 'video/webm' });
+            const url = URL.createObjectURL(blob);
+            setRecordedVideoUrl(prev => {
+              if (prev) URL.revokeObjectURL(prev);
+              return url;
+            });
+          }
+        };
+        mediaRecorderRef.current = recorder;
+        recorder.start(250);
+      }
+    } catch {}
+
+    setIsRecordingVideo(true);
+    setVideoPoseHint('1/5 Hadapkan wajah lurus ke kamera...');
+  };
+
   const stopCamera = () => {
+    stopMediaRecorder();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(track => track.stop());
       streamRef.current = null;
@@ -122,42 +204,92 @@ export default function TeacherManagementView() {
     };
   }, [isAddModalOpen, selectedTeacherForEnroll]);
 
-  // Snapshot Capture
-  const handleCaptureSnapshot = () => {
-    let snapshotUrl = '';
-    if (videoRef.current) {
+  // Timer detik rekam video guru
+  useEffect(() => {
+    if (!isRecordingVideo) return;
+    const t = setInterval(() => setRecordingSeconds(s => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [isRecordingVideo]);
+
+  // Loop Rekam Video Terpandu Guru (Depan -> Noleh Kanan -> Noleh Kiri -> Senyum -> Berkedip)
+  useEffect(() => {
+    if (!isCameraActive || !isRecordingVideo) return;
+
+    if (capturedSamples.length >= TEACHER_VIDEO_POSES.length) {
+      setVideoPoseHint('Rekam Video Selesai (5 Pose Wajah Terekam)');
+      stopMediaRecorder();
+      return;
+    }
+
+    const intervalId = setInterval(async () => {
+      if (isPoseBusyRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
+      isPoseBusyRef.current = true;
       try {
-        const canvas = document.createElement('canvas');
-        canvas.width = videoRef.current.videoWidth || 640;
-        canvas.height = videoRef.current.videoHeight || 480;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-          snapshotUrl = canvas.toDataURL('image/jpeg', 0.85);
+        const analysis = await analyzeVideoPoseAndExpression(videoRef.current, baselineEarRef.current);
+        if (!analysis) {
+          setVideoPoseHint('Arahkan wajah guru ke kamera...');
+          poseHoldRef.current = 0;
+          return;
+        }
+        const activePose = TEACHER_VIDEO_POSES[videoPoseIndex];
+        if (!activePose) return;
+
+        if (activePose.key !== 'BLINK' && analysis.ear > 0.23) {
+          earSamplesRef.current.push(analysis.ear);
+          if (earSamplesRef.current.length > 10) earSamplesRef.current.shift();
+          baselineEarRef.current =
+            earSamplesRef.current.reduce((a, b) => a + b, 0) / earSamplesRef.current.length;
+        }
+
+        let matched = false;
+        if (activePose.key === 'FRONTAL') {
+          matched = analysis.isFrontal;
+          setVideoPoseHint(matched ? '1/5 Hadap Depan terekam ✓' : '1/5 Hadapkan wajah lurus ke kamera...');
+        } else if (activePose.key === 'TURN_RIGHT') {
+          matched = analysis.isTurnRight;
+          setVideoPoseHint(matched ? '2/5 Noleh Kanan terekam ✓' : '2/5 Silakan noleh ke kanan...');
+        } else if (activePose.key === 'TURN_LEFT') {
+          matched = analysis.isTurnLeft;
+          setVideoPoseHint(matched ? '3/5 Noleh Kiri terekam ✓' : '3/5 Silakan noleh ke kiri...');
+        } else if (activePose.key === 'SMILE') {
+          matched = analysis.isSmiling;
+          setVideoPoseHint(matched ? '4/5 Senyum terekam ✓' : '4/5 Silakan tersenyum...');
+        } else if (activePose.key === 'BLINK') {
+          matched = analysis.isBlinking;
+          setVideoPoseHint(matched ? '5/5 Berkedip terekam ✓' : '5/5 Silakan berkedip 1x...');
+        }
+
+        if (matched) {
+          poseHoldRef.current += 1;
+          const needHold = activePose.key === 'BLINK' ? 1 : 2;
+          if (poseHoldRef.current >= needHold) {
+            poseHoldRef.current = 0;
+            setCapturedSamples(prev => (prev.length >= TEACHER_VIDEO_POSES.length ? prev : [...prev, analysis.snapshotDataUrl]));
+            setCapturedDescriptors(prev => (prev.length >= TEACHER_VIDEO_POSES.length ? prev : [...prev, analysis.descriptor]));
+            setVideoPoseIndex(prev => Math.min(TEACHER_VIDEO_POSES.length - 1, prev + 1));
+          }
+        } else {
+          poseHoldRef.current = 0;
         }
       } catch {
-        snapshotUrl = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" fill="%23059669"><circle cx="50" cy="50" r="40"/></svg>`;
+      } finally {
+        isPoseBusyRef.current = false;
       }
+    }, 350);
+
+    return () => clearInterval(intervalId);
+  }, [isCameraActive, isRecordingVideo, videoPoseIndex, capturedSamples.length]);
+
+  const handleToggleVideoRecord = () => {
+    if (!isCameraActive) {
+      startCamera();
+      return;
     }
-
-    if (!snapshotUrl) {
-      snapshotUrl = `guru_snap_${Date.now()}`;
-    }
-
-    setCapturedSamples(prev => [...prev, snapshotUrl]);
-  };
-
-  // Upload Foto Alternatif
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (reader.result) {
-          setCapturedSamples(prev => [...prev, reader.result as string]);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (isRecordingVideo) {
+      stopMediaRecorder();
+      setVideoPoseHint(`Rekaman video selesai (${capturedSamples.length} pose terekam).`);
+    } else {
+      startMediaRecorder();
     }
   };
 
@@ -174,6 +306,16 @@ export default function TeacherManagementView() {
       return;
     }
 
+    let finalDescriptors = [...capturedDescriptors];
+    if (finalDescriptors.length === 0 && capturedSamples.length > 0) {
+      for (const sample of capturedSamples) {
+        try {
+          const desc = await extractFaceDescriptorFromDataUrl(sample);
+          if (desc) finalDescriptors.push(desc);
+        } catch {}
+      }
+    }
+
     const autoKode = 'GURU-' + (teachers.length + 1).toString().padStart(3, '0');
     const newTeacherId = 'g_' + Date.now();
     const newTeacher: TeacherItem = {
@@ -186,10 +328,10 @@ export default function TeacherManagementView() {
       email: formEmail.trim() || undefined,
       enrolled_faces_count: capturedSamples.length,
       sample_photos: capturedSamples,
+      face_descriptors: finalDescriptors,
       status_kepegawaian: 'TETAP'
     };
 
-    // Sinkronisasi ke backend jika terkoneksi
     try {
       const token = localStorage.getItem('auth_token');
       if (token) {
@@ -209,28 +351,42 @@ export default function TeacherManagementView() {
           })
         });
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
 
     setTeachers(prev => [...prev, newTeacher]);
 
-    // Reset Form
     setFormNama('');
     setFormJabatan('Guru Pengajar');
     setFormMapel('');
     setFormTelepon('');
     setFormEmail('');
     setCapturedSamples([]);
+    setCapturedDescriptors([]);
+    setVideoPoseIndex(0);
+    setRecordingSeconds(0);
+    setRecordedVideoUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setIsAddModalOpen(false);
   };
 
-  // Simpan Rekam Ulang Wajah untuk Guru
+  // Simpan Rekam Ulang Video Wajah untuk Guru
   const handleSaveEnrollmentOnly = async () => {
     if (!selectedTeacherForEnroll) return;
     if (capturedSamples.length === 0) {
-      alert('Mohon ambil minimal 1 foto sampel wajah.');
+      alert('Mohon rekam video wajah terlebih dahulu.');
       return;
+    }
+
+    let finalDescriptors = [...capturedDescriptors];
+    if (finalDescriptors.length === 0 && capturedSamples.length > 0) {
+      for (const sample of capturedSamples) {
+        try {
+          const desc = await extractFaceDescriptorFromDataUrl(sample);
+          if (desc) finalDescriptors.push(desc);
+        } catch {}
+      }
     }
 
     const updated = teachers.map(t => {
@@ -238,7 +394,8 @@ export default function TeacherManagementView() {
         return {
           ...t,
           enrolled_faces_count: (t.enrolled_faces_count || 0) + capturedSamples.length,
-          sample_photos: [...(t.sample_photos || []), ...capturedSamples]
+          sample_photos: [...(t.sample_photos || []), ...capturedSamples],
+          face_descriptors: [...(t.face_descriptors || []), ...finalDescriptors]
         };
       }
       return t;
@@ -246,14 +403,9 @@ export default function TeacherManagementView() {
 
     setTeachers(updated);
 
-    // Kirim ke backend
     try {
       const token = localStorage.getItem('auth_token');
-      if (token) {
-        const dummyVector = Array.from({ length: 512 }, () => (Math.random() * 2 - 1));
-        const norm = Math.sqrt(dummyVector.reduce((acc, v) => acc + v * v, 0));
-        const normalizedVector = dummyVector.map(v => v / norm);
-
+      if (token && finalDescriptors[0]) {
         await fetch(`/api/users/${selectedTeacherForEnroll.id}/enroll-face`, {
           method: 'POST',
           headers: {
@@ -261,16 +413,21 @@ export default function TeacherManagementView() {
             'Authorization': `Bearer ${token}`
           },
           body: JSON.stringify({
-            vector_data: normalizedVector,
+            vector_data: finalDescriptors[0],
             sample_quality_score: 0.98
           })
         });
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
 
     setCapturedSamples([]);
+    setCapturedDescriptors([]);
+    setVideoPoseIndex(0);
+    setRecordingSeconds(0);
+    setRecordedVideoUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setSelectedTeacherForEnroll(null);
   };
 
@@ -617,15 +774,15 @@ export default function TeacherManagementView() {
                 </div>
               </div>
 
-              {/* SEKSI PEREKAMAN WAJAH GURU */}
+              {/* SEKSI PEREKAMAN VIDEO WAJAH GURU */}
               <div className="pt-2 border-t border-slate-100">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                    <Camera className="w-4 h-4 text-emerald-600" />
-                    Perekaman Foto Wajah Guru
+                    <Video className="w-4 h-4 text-emerald-600" />
+                    Perekaman Video Wajah Guru
                   </span>
                   <span className="text-[11px] font-bold text-emerald-600">
-                    {capturedSamples.length} Foto Tersimpan
+                    {capturedSamples.length}/5 Pose Video Terekam
                   </span>
                 </div>
 
@@ -639,6 +796,12 @@ export default function TeacherManagementView() {
                     className="w-full h-full object-cover transform scale-x-[-1]"
                   />
 
+                  {isRecordingVideo && (
+                    <div className="absolute top-2.5 left-2.5 z-10 bg-rose-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1.5">
+                      <span>● REC 00:{String(recordingSeconds).padStart(2, '0')}</span>
+                    </div>
+                  )}
+
                   <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
                     <div className="w-36 h-44 rounded-[50%] border-2 border-dashed border-emerald-400 shadow-[0_0_15px_rgba(52,211,153,0.3)] flex items-center justify-center">
                       <span className="text-[10px] text-emerald-200 font-bold bg-slate-900/60 px-2 py-0.5 rounded-full backdrop-blur-xs">
@@ -646,6 +809,12 @@ export default function TeacherManagementView() {
                       </span>
                     </div>
                   </div>
+
+                  {isCameraActive && !cameraError && (
+                    <div className="absolute bottom-2 inset-x-3 bg-slate-950/80 text-white text-[11px] font-semibold px-3 py-1.5 rounded-xl text-center">
+                      {videoPoseHint}
+                    </div>
+                  )}
 
                   {cameraError && (
                     <div className="absolute inset-0 bg-slate-900/95 flex flex-col items-center justify-center p-4 text-center z-10 overflow-y-auto">
@@ -679,24 +848,21 @@ export default function TeacherManagementView() {
                 <div className="flex items-center justify-between gap-3 mt-3">
                   <button
                     type="button"
-                    onClick={handleCaptureSnapshot}
-                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 transition"
+                    onClick={handleToggleVideoRecord}
+                    className={`flex-1 py-2.5 rounded-xl ${isRecordingVideo ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'} text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 transition`}
                   >
-                    <Camera className="w-4 h-4" />
-                    <span>Jepret Foto Wajah Guru ({capturedSamples.length})</span>
+                    <Video className="w-4 h-4" />
+                    <span>{isRecordingVideo ? `Stop Rekam Video (${capturedSamples.length}/5)` : `Rekam Video Wajah Guru (${capturedSamples.length}/5)`}</span>
                   </button>
-
-                  <label className="py-2.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-2 cursor-pointer transition">
-                    <ImageIcon className="w-4 h-4 text-slate-500" />
-                    <span>Upload Foto</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={handleFileUpload}
-                    />
-                  </label>
                 </div>
+
+                {recordedVideoUrl && (
+                  <video
+                    src={recordedVideoUrl}
+                    controls
+                    className="w-full rounded-xl border border-slate-200 bg-black mt-3 max-h-36"
+                  />
+                )}
 
                 {/* Previews */}
                 {capturedSamples.length > 0 && (
@@ -746,11 +912,11 @@ export default function TeacherManagementView() {
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-500/20">
-                  <Camera className="w-5 h-5" />
+                  <Video className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-black text-slate-800">
-                    Rekam Wajah: {selectedTeacherForEnroll.nama}
+                    Rekam Video Wajah: {selectedTeacherForEnroll.nama}
                   </h3>
                   <p className="text-[11px] text-slate-500">
                     {selectedTeacherForEnroll.mapel_utama} &bull; Guru Pengajar
@@ -775,6 +941,11 @@ export default function TeacherManagementView() {
                   muted
                   className="w-full h-full object-cover transform scale-x-[-1]"
                 />
+                {isRecordingVideo && (
+                  <div className="absolute top-2.5 left-2.5 z-10 bg-rose-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1.5">
+                    <span>● REC 00:{String(recordingSeconds).padStart(2, '0')}</span>
+                  </div>
+                )}
                 <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
                   <div className="w-36 h-44 rounded-[50%] border-2 border-dashed border-emerald-400 shadow-[0_0_15px_rgba(52,211,153,0.3)] flex items-center justify-center">
                     <span className="text-[10px] text-emerald-200 font-bold bg-slate-900/60 px-2 py-0.5 rounded-full">
@@ -782,6 +953,11 @@ export default function TeacherManagementView() {
                     </span>
                   </div>
                 </div>
+                {isCameraActive && !cameraError && (
+                  <div className="absolute bottom-2 inset-x-3 bg-slate-950/80 text-white text-[11px] font-semibold px-3 py-1.5 rounded-xl text-center">
+                    {videoPoseHint}
+                  </div>
+                )}
 
                 {cameraError && (
                   <div className="absolute inset-0 bg-slate-900/95 flex flex-col items-center justify-center p-4 text-center z-10 overflow-y-auto">
@@ -813,24 +989,21 @@ export default function TeacherManagementView() {
               <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={handleCaptureSnapshot}
-                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 transition"
+                  onClick={handleToggleVideoRecord}
+                  className={`flex-1 py-2.5 rounded-xl ${isRecordingVideo ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'} text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 transition`}
                 >
-                  <Camera className="w-4 h-4" />
-                  <span>Ambil Foto Guru ({capturedSamples.length})</span>
+                  <Video className="w-4 h-4" />
+                  <span>{isRecordingVideo ? `Stop Rekam Video (${capturedSamples.length}/5)` : `Rekam Video Wajah Guru (${capturedSamples.length}/5)`}</span>
                 </button>
-
-                <label className="py-2.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-2 cursor-pointer transition">
-                  <ImageIcon className="w-4 h-4 text-slate-500" />
-                  <span>Upload</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={handleFileUpload}
-                  />
-                </label>
               </div>
+
+              {recordedVideoUrl && (
+                <video
+                  src={recordedVideoUrl}
+                  controls
+                  className="w-full rounded-xl border border-slate-200 bg-black max-h-36"
+                />
+              )}
 
               {/* Previews */}
               {capturedSamples.length > 0 && (

@@ -80,7 +80,7 @@ export default function ManageFacesView({
               </span>
             </div>
             <p className="text-muted small mb-0">
-              Daftar status perekaman foto wajah siswa dan dewan guru untuk kebutuhan presensi sekolah.
+              Daftar status perekaman video wajah siswa dan dewan guru untuk kebutuhan presensi sekolah.
             </p>
           </div>
 
@@ -89,7 +89,7 @@ export default function ManageFacesView({
             className="btn btn-primary fw-bold d-flex align-items-center gap-2 shadow-sm"
           >
             <Camera className="w-4 h-4" />
-            <span>Perekaman Wajah Baru</span>
+            <span>Rekam Video Wajah Baru</span>
           </button>
         </div>
       </div>

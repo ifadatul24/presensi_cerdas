@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Users, Video, CheckCircle2, Clock, 
-  FileText, Camera, ShieldCheck, ChevronRight, Activity, 
-  UserCheck, Sparkles, Plus, Search, LogOut, ScanFace, 
-  Settings, BarChart3, GraduationCap, School, Calendar, Briefcase
+  Video, CheckCircle2, FileText, ShieldCheck, Activity, 
+  UserCheck, Search, LogOut, ScanFace, Settings, BarChart3, 
+  GraduationCap, Calendar, Briefcase, Bell, HelpCircle, Menu, X
 } from 'lucide-react';
 
 import LoginScreen from './components/LoginScreen';
@@ -21,6 +20,7 @@ import ScheduleTimetableView from './components/ScheduleTimetableView';
 import AccountSettingsModal from './components/AccountSettingsModal';
 import RbacMatrixView from './components/RbacMatrixView';
 import RbacUserAccessModal from './components/RbacUserAccessModal';
+import HelpTutorialModal from './components/HelpTutorialModal';
 import { 
   UserRole, 
   ROLE_DEFINITIONS, 
@@ -61,6 +61,9 @@ export default function App() {
   const [isEnrollmentOpen, setIsEnrollmentOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isRbacModalOpen, setIsRbacModalOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [headerSearch, setHeaderSearch] = useState('');
 
   // Leave request form state (for students)
   const [leaveCategory, setLeaveCategory] = useState<'SAKIT' | 'IZIN' | 'DISPENSASI'>('SAKIT');
@@ -125,277 +128,354 @@ export default function App() {
   }
 
   const role = currentUser.role || 'ADMIN';
+  const roleLabelText = role === 'ADMIN' ? 'Admin Sekolah' : role === 'GURU' ? 'Dewan Guru' : role === 'ORANG_TUA' ? 'Orang Tua' : 'Siswa';
+
+  const navigateTab = (tab: string) => {
+    setActiveTab(tab);
+    setIsMobileSidebarOpen(false);
+  };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-['Plus_Jakarta_Sans',sans-serif]">
-      {/* Top Header Bar */}
-      <header className="bg-white border-b border-slate-200/90 sticky top-0 z-30 px-4 md:px-8 py-3.5 flex items-center justify-between shadow-xs">
-        {/* Brand & Logo SmartFace */}
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-emerald-700 to-teal-500 flex items-center justify-center text-white shadow-md shadow-emerald-700/25">
-            <ScanFace className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-black text-lg sm:text-xl text-slate-800 tracking-tight leading-none">
-                SmartFace
-              </h1>
-              <span className="text-[10px] bg-emerald-50 text-emerald-800 font-extrabold px-2 py-0.5 rounded-full border border-emerald-200">
-                2026/2027
-              </span>
-            </div>
-            <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
-              SMP Ma'arif 2 Pamekasan &bull; Absensi Wajah Cerdas & Perizinan
-            </p>
-          </div>
-        </div>
+    <div className="min-h-screen donezo-canvas d-flex flex-column flex-md-row font-['Plus_Jakarta_Sans',sans-serif]">
+      {/* Mobile Sidebar Backdrop */}
+      {isMobileSidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 z-40 d-md-none"
+          onClick={() => setIsMobileSidebarOpen(false)}
+        />
+      )}
 
-        {/* Center / Right Header Controls */}
-        <div className="flex items-center gap-2.5 sm:gap-4">
-          {/* Quick Scanner Launch Button */}
-          <button
-            onClick={() => handleOpenScanner('IN')}
-            className="hidden sm:flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md shadow-blue-500/20 transition-all transform active:scale-95"
-          >
-            <Camera className="w-4 h-4 text-emerald-300" />
-            <span>Buka SmartFace Scanner</span>
-          </button>
-
-          {/* Connection Status indicator */}
-          <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-600">
-            <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-emerald-500 animate-pulse' : 'bg-emerald-500'}`}></span>
-            <span>{wsConnected ? 'Server Terhubung' : 'Sistem Siap'}</span>
-          </div>
-
-          <div className="h-5 w-[1px] bg-slate-200 hidden sm:block"></div>
-
-          {/* RBAC Masuk Sebagai & Hak Akses Pill */}
-          <button
-            onClick={() => setIsRbacModalOpen(true)}
-            className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-xs font-semibold text-indigo-700 border border-indigo-200 transition"
-            title="Klik untuk melihat modul apa saja yang bisa Anda akses"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Masuk Sebagai: <strong>{role === 'ADMIN' ? 'Admin Sekolah' : role === 'GURU' ? 'Guru' : 'Orang Tua'}</strong></span>
-          </button>
-
-          {/* Settings Icon Button */}
-          <button
-            onClick={() => setIsSettingsOpen(true)}
-            title="Pengaturan Akun"
-            className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition border border-slate-200"
-          >
-            <Settings className="w-5 h-5" />
-          </button>
-
-          {/* User Badge Profile */}
-          <div className="flex items-center gap-2.5 pl-1">
-            <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-xs text-white ${
-              role === 'SISWA' ? 'bg-blue-600' : role === 'GURU' ? 'bg-emerald-600' : role === 'ORANG_TUA' ? 'bg-teal-600' : 'bg-indigo-700'
-            }`}>
-              {currentUser.nama ? currentUser.nama.substring(0, 2).toUpperCase() : 'U'}
-            </div>
-            <div className="text-left hidden md:block">
-              <p className="font-bold text-xs text-slate-800 leading-tight truncate max-w-[150px]">
-                {currentUser.nama}
-              </p>
-              <div className="flex items-center gap-1.5 mt-0.5">
-                <span className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-md ${
-                  role === 'SISWA' ? 'bg-blue-100 text-blue-800' : role === 'GURU' ? 'bg-emerald-100 text-emerald-800' : role === 'ORANG_TUA' ? 'bg-teal-100 text-teal-800' : 'bg-indigo-100 text-indigo-800'
-                }`}>
-                  {role === 'ORANG_TUA' ? 'ORANG TUA' : role}
-                </span>
-                {currentUser.nama_kelas && (
-                  <span className="text-[10px] text-slate-400 font-semibold">{currentUser.nama_kelas}</span>
-                )}
+      {/* LEFT SIDEBAR (Donezo Style) */}
+      <aside
+        className={`donezo-sidebar d-flex flex-column justify-content-between p-4 shrink-0 ${
+          isMobileSidebarOpen
+            ? 'position-fixed top-0 start-0 bottom-0 z-50 w-64 shadow-lg'
+            : 'd-none d-md-flex w-64'
+        }`}
+        style={{ minHeight: '100vh' }}
+      >
+        <div>
+          {/* Brand Logo */}
+          <div className="d-flex align-items-center justify-content-between mb-4 pb-2">
+            <div className="d-flex align-items-center gap-2.5">
+              <div
+                className="d-flex align-items-center justify-content-center rounded-circle text-white shadow-sm"
+                style={{ width: '36px', height: '36px', backgroundColor: '#14532D' }}
+              >
+                <ScanFace className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="fw-bold text-dark leading-none" style={{ fontSize: '18px', letterSpacing: '-0.02em' }}>
+                  SmartFace
+                </div>
+                <div className="text-muted" style={{ fontSize: '10px' }}>
+                  SMP Ma'arif 2 Pamekasan
+                </div>
               </div>
             </div>
+            {isMobileSidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setIsMobileSidebarOpen(false)}
+                className="btn btn-sm btn-light rounded-circle p-1 d-md-none"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
 
-            {/* Ganti Role / Logout Button */}
+          {/* SECTION: MENU */}
+          <div className="text-uppercase fw-bold text-muted mb-2 px-2" style={{ fontSize: '10px', letterSpacing: '0.08em' }}>
+            MENU
+          </div>
+
+          <div className="d-flex flex-column gap-1 mb-4">
+            <button
+              onClick={() => navigateTab('dashboard')}
+              className={`donezo-nav-btn ${activeTab === 'dashboard' ? 'active' : ''}`}
+            >
+              <Activity className={`w-4 h-4 ${activeTab === 'dashboard' ? 'text-success' : ''}`} style={{ color: activeTab === 'dashboard' ? '#14532D' : undefined }} />
+              <span>Dashboard</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setIsMobileSidebarOpen(false);
+                handleOpenScanner('IN');
+              }}
+              className="donezo-nav-btn"
+            >
+              <ScanFace className="w-4 h-4" />
+              <span>Absensi (Scan Wajah)</span>
+              <span className="ms-auto badge rounded-pill text-white" style={{ backgroundColor: '#14532D', fontSize: '10px' }}>
+                Auto
+              </span>
+            </button>
+
+            {role === 'ADMIN' && (
+              <button
+                onClick={() => {
+                  setIsMobileSidebarOpen(false);
+                  setIsEnrollmentOpen(true);
+                }}
+                className="donezo-nav-btn"
+              >
+                <Video className="w-4 h-4" />
+                <span>Perekaman Wajah</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => navigateTab('schedule')}
+              className={`donezo-nav-btn ${activeTab === 'schedule' ? 'active' : ''}`}
+            >
+              <Calendar className="w-4 h-4" style={{ color: activeTab === 'schedule' ? '#14532D' : undefined }} />
+              <span>Jadwal</span>
+            </button>
+
+            {(role === 'GURU' || role === 'ADMIN') && (
+              <>
+                <button
+                  onClick={() => navigateTab('reports')}
+                  className={`donezo-nav-btn ${activeTab === 'reports' ? 'active' : ''}`}
+                >
+                  <BarChart3 className="w-4 h-4" style={{ color: activeTab === 'reports' ? '#14532D' : undefined }} />
+                  <span>Analitik & Laporan</span>
+                </button>
+
+                <button
+                  onClick={() => navigateTab('leave')}
+                  className={`donezo-nav-btn ${activeTab === 'leave' ? 'active' : ''}`}
+                >
+                  <FileText className="w-4 h-4" style={{ color: activeTab === 'leave' ? '#14532D' : undefined }} />
+                  <span>Perizinan</span>
+                </button>
+              </>
+            )}
+
+            {role === 'ADMIN' && (
+              <>
+                <button
+                  onClick={() => navigateTab('students')}
+                  className={`donezo-nav-btn ${activeTab === 'students' ? 'active' : ''}`}
+                >
+                  <GraduationCap className="w-4 h-4" style={{ color: activeTab === 'students' ? '#14532D' : undefined }} />
+                  <span>Data Siswa</span>
+                </button>
+
+                <button
+                  onClick={() => navigateTab('teachers')}
+                  className={`donezo-nav-btn ${activeTab === 'teachers' ? 'active' : ''}`}
+                >
+                  <Briefcase className="w-4 h-4" style={{ color: activeTab === 'teachers' ? '#14532D' : undefined }} />
+                  <span>Dewan Guru</span>
+                  <span className="ms-auto badge rounded-pill text-white" style={{ backgroundColor: '#14532D', fontSize: '10px' }}>
+                    17
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => navigateTab('manage_faces')}
+                  className={`donezo-nav-btn ${activeTab === 'manage_faces' ? 'active' : ''}`}
+                >
+                  <UserCheck className="w-4 h-4" style={{ color: activeTab === 'manage_faces' ? '#14532D' : undefined }} />
+                  <span>Kelola Wajah</span>
+                </button>
+
+                <button
+                  onClick={() => navigateTab('rbac_matrix')}
+                  className={`donezo-nav-btn ${activeTab === 'rbac_matrix' ? 'active' : ''}`}
+                >
+                  <ShieldCheck className="w-4 h-4" style={{ color: activeTab === 'rbac_matrix' ? '#14532D' : undefined }} />
+                  <span>Hak Akses RBAC</span>
+                </button>
+              </>
+            )}
+
+            {(role === 'ORANG_TUA' || role === 'SISWA') && (
+              <button
+                onClick={() => navigateTab('leave')}
+                className={`donezo-nav-btn ${activeTab === 'leave' ? 'active' : ''}`}
+              >
+                <FileText className="w-4 h-4" style={{ color: activeTab === 'leave' ? '#14532D' : undefined }} />
+                <span>{role === 'ORANG_TUA' ? 'Izin Sakit Anak' : 'Pengajuan Izin'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* SECTION: GENERAL */}
+          <div className="text-uppercase fw-bold text-muted mb-2 px-2" style={{ fontSize: '10px', letterSpacing: '0.08em' }}>
+            GENERAL
+          </div>
+
+          <div className="d-flex flex-column gap-1">
+            <button
+              onClick={() => {
+                setIsMobileSidebarOpen(false);
+                setIsSettingsOpen(true);
+              }}
+              className="donezo-nav-btn"
+            >
+              <Settings className="w-4 h-4" />
+              <span>Pengaturan</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setIsMobileSidebarOpen(false);
+                setIsHelpOpen(true);
+              }}
+              className="donezo-nav-btn"
+            >
+              <HelpCircle className="w-4 h-4" />
+              <span>Bantuan</span>
+            </button>
+
             <button
               onClick={handleLogout}
-              title="Ganti Role / Keluar ke Halaman Login"
-              className="ml-2 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition"
+              className="donezo-nav-btn text-danger"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Ganti Role</span>
+              <LogOut className="w-4 h-4" />
+              <span>Keluar</span>
             </button>
           </div>
         </div>
-      </header>
 
-      {/* Main Container */}
-      <div className="flex flex-1">
-        {/* Dynamic Sidebar Nav based on Role */}
-        <aside className="w-64 bg-white border-r border-slate-200/90 p-4 space-y-1.5 hidden md:block shrink-0">
-          <div className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider px-3 mb-2">
-            Menu {role === 'SISWA' ? 'Siswa' : role === 'GURU' ? 'Guru' : role === 'ORANG_TUA' ? 'Orang Tua' : 'Admin'}
+        {/* Bottom Dark Emerald Card (Donezo App Promo Card Style) */}
+        <div className="donezo-tracker-card p-3 mt-4">
+          <svg
+            className="position-absolute top-0 end-0 opacity-25 pointer-events-none"
+            width="130"
+            height="130"
+            viewBox="0 0 120 120"
+            fill="none"
+          >
+            <circle cx="95" cy="25" r="55" stroke="#86EFAC" strokeWidth="1.2" />
+            <circle cx="95" cy="25" r="40" stroke="#86EFAC" strokeWidth="1.2" />
+            <circle cx="95" cy="25" r="25" stroke="#86EFAC" strokeWidth="1.2" />
+          </svg>
+          <div className="position-relative">
+            <div className="d-inline-flex align-items-center justify-content-center rounded-circle bg-white bg-opacity-10 p-1.5 mb-2">
+              <ScanFace className="w-4 h-4 text-emerald-300" />
+            </div>
+            <div className="fw-bold text-white" style={{ fontSize: '13px', lineHeight: '1.3' }}>
+              Absensi Kamera<br />Otomatis
+            </div>
+            <div className="text-white-50 mt-1 mb-2.5" style={{ fontSize: '10px' }}>
+              Deteksi multi-wajah & kacamata
+            </div>
+            <button
+              type="button"
+              onClick={() => handleOpenScanner('IN')}
+              className="btn btn-sm w-100 rounded-pill fw-semibold text-white py-1.5"
+              style={{ backgroundColor: '#15803D', border: 'none', fontSize: '12px' }}
+            >
+              Buka Scanner
+            </button>
           </div>
+        </div>
+      </aside>
 
-          <button 
-            onClick={() => setActiveTab('dashboard')}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-              activeTab === 'dashboard' ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Activity className="w-4 h-4" />
-            <span>Dashboard {role === 'SISWA' ? 'Siswa' : role === 'GURU' ? 'Kelas & Izin' : role === 'ORANG_TUA' ? 'Anak' : 'Eksekutif'}</span>
-          </button>
+      {/* RIGHT MAIN AREA */}
+      <div className="flex-1 d-flex flex-column min-w-0">
+        {/* Top Floating Search & User Header Bar */}
+        <header className="px-4 px-md-5 pt-3 pb-2">
+          <div className="donezo-card px-3 px-sm-4 py-2.5 d-flex align-items-center justify-content-between gap-3">
+            {/* Left: Mobile Menu Toggle + Pill Search */}
+            <div className="d-flex align-items-center gap-2 flex-grow-1" style={{ maxWidth: '420px' }}>
+              <button
+                type="button"
+                onClick={() => setIsMobileSidebarOpen(true)}
+                className="btn btn-sm btn-light rounded-circle p-2 d-md-none border"
+                aria-label="Menu"
+              >
+                <Menu className="w-4 h-4 text-dark" />
+              </button>
 
-          <button 
-            onClick={() => handleOpenScanner('IN')}
-            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition"
-          >
-            <ScanFace className="w-4 h-4 text-blue-600" />
-            <span>Scan Wajah Absensi</span>
-          </button>
-
-          <button 
-            onClick={() => setActiveTab('schedule')}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-              activeTab === 'schedule' ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20' : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Calendar className="w-4 h-4 text-emerald-600" />
-            <span>Jadwal Pelajaran SMP</span>
-            <span className="ml-auto text-[9px] bg-emerald-100 text-emerald-800 font-extrabold px-1.5 py-0.5 rounded-full">Resmi</span>
-          </button>
-
-          {/* Navigasi Khusus GURU & ADMIN */}
-          {(role === 'GURU' || role === 'ADMIN') && (
-            <>
-              <div className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider px-3 pt-4 mb-2">
-                Manajemen Kehadiran
+              <div className="position-relative flex-grow-1">
+                <Search
+                  className="w-4 h-4 text-muted position-absolute top-50 translate-middle-y"
+                  style={{ left: '14px' }}
+                />
+                <input
+                  type="text"
+                  value={headerSearch}
+                  onChange={(e) => setHeaderSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && headerSearch.trim() && role === 'ADMIN') {
+                      setActiveTab('students');
+                    }
+                  }}
+                  placeholder="Cari siswa, guru, atau menu..."
+                  className="form-control form-control-sm rounded-pill bg-light border-0 ps-5 pe-5 py-2"
+                  style={{ fontSize: '13px' }}
+                />
+                <span
+                  className="position-absolute top-50 translate-middle-y badge bg-white text-muted border fw-semibold d-none d-sm-inline"
+                  style={{ right: '10px', fontSize: '10px' }}
+                >
+                  ⌘ F
+                </span>
               </div>
+            </div>
 
-              <button 
-                onClick={() => setActiveTab('reports')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-                  activeTab === 'reports' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-600 hover:bg-slate-100'
-                }`}
+            {/* Right: RBAC Info Icon + Status Bell + Profile Avatar */}
+            <div className="d-flex align-items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsRbacModalOpen(true)}
+                title={`Masuk Sebagai: ${roleLabelText} (Klik lihat hak akses)`}
+                className="btn btn-sm btn-light rounded-circle border d-flex align-items-center justify-content-center"
+                style={{ width: '38px', height: '38px' }}
               >
-                <BarChart3 className="w-4 h-4" />
-                <span>Laporan & Grafik</span>
+                <ShieldCheck className="w-4 h-4" style={{ color: '#14532D' }} />
               </button>
 
-              <button 
-                onClick={() => setActiveTab('leave')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-                  activeTab === 'leave' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-600 hover:bg-slate-100'
-                }`}
+              <button
+                type="button"
+                onClick={() => handleOpenScanner('IN')}
+                title={wsConnected ? 'Server Real-Time Terhubung' : 'Sistem Siap - Klik buka scanner'}
+                className="btn btn-sm btn-light rounded-circle border d-flex align-items-center justify-content-center position-relative"
+                style={{ width: '38px', height: '38px' }}
               >
-                <FileText className="w-4 h-4" />
-                <span>Persetujuan Izin Siswa</span>
+                <Bell className="w-4 h-4 text-dark" />
+                <span
+                  className="position-absolute rounded-circle border border-white"
+                  style={{ width: '8px', height: '8px', top: '7px', right: '8px', backgroundColor: '#16A34A' }}
+                />
               </button>
-            </>
-          )}
 
-          {/* Navigasi Khusus ADMIN */}
-          {role === 'ADMIN' && (
-            <>
-              <div className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider px-3 pt-4 mb-2">
-                Master Data Sekolah
+              <div
+                onClick={() => setIsRbacModalOpen(true)}
+                className="d-flex align-items-center gap-2.5 ps-1 cursor-pointer"
+                title="Klik untuk info peran & hak akses"
+              >
+                <div
+                  className="rounded-circle d-flex align-items-center justify-content-center text-white fw-bold shadow-xs"
+                  style={{
+                    width: '38px',
+                    height: '38px',
+                    fontSize: '12px',
+                    backgroundColor: role === 'ADMIN' ? '#14532D' : role === 'GURU' ? '#15803D' : '#0F766E',
+                  }}
+                >
+                  {currentUser.nama ? currentUser.nama.substring(0, 2).toUpperCase() : 'U'}
+                </div>
+                <div className="d-none sm:block text-start d-none d-sm-block">
+                  <div className="fw-bold text-dark text-truncate" style={{ fontSize: '13px', maxWidth: '150px', lineHeight: '1.2' }}>
+                    {currentUser.nama}
+                  </div>
+                  <div className="text-muted text-truncate" style={{ fontSize: '11px', maxWidth: '150px' }}>
+                    {currentUser.email || `Masuk Sebagai: ${roleLabelText}`}
+                  </div>
+                </div>
               </div>
-
-              <button 
-                onClick={() => setActiveTab('students')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-                  activeTab === 'students' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <GraduationCap className="w-4 h-4 text-blue-500" />
-                <span>Master Data Siswa</span>
-              </button>
-
-              <button 
-                onClick={() => setActiveTab('teachers')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-                  activeTab === 'teachers' ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Briefcase className="w-4 h-4 text-emerald-500" />
-                <span>Master Dewan Guru</span>
-                <span className="ml-auto text-[9px] bg-emerald-100 text-emerald-800 font-extrabold px-1.5 py-0.5 rounded-full">17 Guru</span>
-              </button>
-
-              <div className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider px-3 pt-4 mb-2">
-                Perekaman Wajah
-              </div>
-
-              <button 
-                onClick={() => setIsEnrollmentOpen(true)}
-                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition"
-              >
-                <Camera className="w-4 h-4 text-blue-600" />
-                <span>Perekaman Foto Wajah</span>
-              </button>
-
-              <button 
-                onClick={() => setActiveTab('manage_faces')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-                  activeTab === 'manage_faces' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <UserCheck className="w-4 h-4" />
-                <span>Kelola Data Wajah</span>
-              </button>
-
-              <div className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider px-3 pt-4 mb-2">
-                Keamanan & Akses
-              </div>
-
-              <button 
-                onClick={() => setActiveTab('rbac_matrix')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-                  activeTab === 'rbac_matrix' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <ShieldCheck className="w-4 h-4 text-indigo-500" />
-                <span>Hak Akses & Role (RBAC)</span>
-                <span className="ml-auto text-[9px] bg-indigo-100 text-indigo-800 font-extrabold px-1.5 py-0.5 rounded-full">4 Peran</span>
-              </button>
-            </>
-          )}
-
-          {/* Navigasi Khusus ORANG TUA */}
-          {role === 'ORANG_TUA' && (
-            <>
-              <div className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider px-3 pt-4 mb-2">
-                Layanan Orang Tua
-              </div>
-              <button 
-                onClick={() => setActiveTab('leave')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-                  activeTab === 'leave' ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <FileText className="w-4 h-4" />
-                <span>Pengajuan Izin / Sakit Anak</span>
-              </button>
-            </>
-          )}
-
-          {/* Navigasi Khusus SISWA */}
-          {role === 'SISWA' && (
-            <>
-              <div className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider px-3 pt-4 mb-2">
-                Layanan Mandiri
-              </div>
-              <button 
-                onClick={() => setActiveTab('leave')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition ${
-                  activeTab === 'leave' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <FileText className="w-4 h-4" />
-                <span>Pengajuan Izin / Sakit</span>
-              </button>
-            </>
-          )}
-        </aside>
+            </div>
+          </div>
+        </header>
 
         {/* Content Viewport */}
-        <main className="flex-1 p-4 md:p-8 overflow-y-auto max-w-7xl mx-auto w-full">
+        <main className="flex-1 px-4 px-md-5 py-3 overflow-y-auto w-full" style={{ maxWidth: '1440px', margin: '0 auto' }}>
           {!canAccessTab(currentUser, activeTab) ? (
             <div className="card shadow-sm border rounded-3 p-5 bg-white text-center my-4">
               <div className="d-inline-flex align-items-center justify-content-center bg-danger-subtle text-danger rounded-circle p-3 mx-auto mb-3" style={{ width: '64px', height: '64px' }}>
@@ -646,6 +726,11 @@ export default function App() {
         isOpen={isRbacModalOpen}
         onClose={() => setIsRbacModalOpen(false)}
         currentUser={currentUser}
+      />
+
+      <HelpTutorialModal
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
       />
     </div>
   );

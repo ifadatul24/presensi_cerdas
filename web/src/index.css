@@ -3,27 +3,29 @@
 @tailwind utilities;
 
 :root {
-  --bs-primary: #0d6efd;
-  --bs-primary-hover: #0b5ed7;
-  --bs-secondary: #6c757d;
-  --bs-success: #198754;
-  --bs-success-hover: #157347;
-  --bs-info: #0dcaf0;
-  --bs-warning: #ffc107;
-  --bs-danger: #dc3545;
-  --bs-light: #f8f9fa;
-  --bs-dark: #212529;
-  --bs-border-radius: 0.375rem;
-  --bs-border-radius-lg: 0.5rem;
-  --bs-border-radius-xl: 1rem;
+  --bs-primary: #14532d;
+  --bs-primary-rgb: 20, 83, 45;
+  --bs-primary-hover: #0f3d21;
+  --bs-secondary: #6b7280;
+  --bs-success: #1f7a4c;
+  --bs-success-rgb: 31, 122, 76;
+  --bs-success-hover: #14532d;
+  --bs-info: #0f766e;
+  --bs-warning: #d97706;
+  --bs-danger: #dc2626;
+  --bs-light: #f6f8f7;
+  --bs-dark: #111827;
+  --bs-border-radius: 0.75rem;
+  --bs-border-radius-lg: 1.15rem;
+  --bs-border-radius-xl: 1.25rem;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  background-color: #f8f9fa;
-  color: #212529;
+  background-color: #f6f8f7;
+  color: #111827;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -223,4 +225,314 @@ body {
 
 .animate-shake {
   animation: shake 0.4s ease-in-out;
+}
+
+/* Donezo-Inspired Clean Forest Emerald & White Bento Theme */
+.donezo-canvas {
+  background-color: #f6f8f7;
+  color: #111827;
+}
+
+.donezo-sidebar {
+  background-color: #f9faf9;
+  border-right: 1px solid #eaeeec;
+}
+
+.donezo-nav-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.62rem 0.9rem;
+  border-radius: 12px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #6b7280;
+  transition: all 0.15s ease;
+  border: none;
+  background: transparent;
+  text-align: left;
+}
+
+.donezo-nav-btn:hover {
+  background-color: #eef3f0;
+  color: #14532d;
+}
+
+.donezo-nav-btn.active {
+  background-color: #ffffff;
+  color: #111827;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(17, 24, 39, 0.04);
+}
+
+.donezo-nav-btn.active::before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: 6px;
+  bottom: 6px;
+  width: 5px;
+  border-radius: 0 6px 6px 0;
+  background-color: #14532d;
+}
+
+.donezo-card {
+  background-color: #ffffff;
+  border: 1px solid #eaeeec;
+  border-radius: 20px;
+  box-shadow: 0 2px 10px rgba(17, 24, 39, 0.025);
+}
+
+.donezo-hero-kpi {
+  background: linear-gradient(150deg, #0d3b26 0%, #155e3c 58%, #217b4e 100%);
+  color: #ffffff;
+  border-radius: 20px;
+  border: 1px solid #155e3c;
+  box-shadow: 0 8px 22px rgba(20, 83, 45, 0.18);
+}
+
+.donezo-tracker-card {
+  background: radial-gradient(circle at 80% 25%, #1d6b45 0%, #0b2e1e 55%, #061c12 100%);
+  color: #ffffff;
+  border-radius: 20px;
+  position: relative;
+  overflow: hidden;
+}
+
+.donezo-striped-bar {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #cbd5e1,
+    #cbd5e1 4px,
+    #f1f5f9 4px,
+    #f1f5f9 8px
+  );
+}
+
+.donezo-btn-emerald {
+  background-color: #14532d;
+  color: #ffffff;
+  border: 1px solid #14532d;
+  border-radius: 9999px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.donezo-btn-emerald:hover {
+  background-color: #0f3d21;
+  border-color: #0f3d21;
+  color: #ffffff;
+}
+
+.donezo-btn-pill-outline {
+  background-color: #ffffff;
+  color: #111827;
+  border: 1px solid #d1d5db;
+  border-radius: 9999px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.donezo-btn-pill-outline:hover {
+  background-color: #f3f4f6;
+  color: #111827;
+}
+
+.donezo-circle-arrow {
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s ease;
+}
+
+.donezo-circle-arrow:hover {
+  transform: translate(1px, -1px);
+}
+
+/* Global Donezo Theme Consistency Across All Pages */
+.card {
+  background-color: #ffffff;
+  border: 1px solid #eaeeec !important;
+  border-radius: 20px !important;
+  box-shadow: 0 2px 10px rgba(17, 24, 39, 0.025) !important;
+}
+
+.card-header {
+  background-color: #ffffff !important;
+  border-bottom: 1px solid #eef1ef !important;
+  border-top-left-radius: 20px !important;
+  border-top-right-radius: 20px !important;
+}
+
+.card-footer {
+  background-color: #f9faf9 !important;
+  border-top: 1px solid #eef1ef !important;
+  border-bottom-left-radius: 20px !important;
+  border-bottom-right-radius: 20px !important;
+}
+
+.btn-primary,
+.btn-bs-primary {
+  background-color: #14532d !important;
+  border-color: #14532d !important;
+  color: #ffffff !important;
+  border-radius: 9999px !important;
+  font-weight: 600 !important;
+}
+
+.btn-primary:hover,
+.btn-bs-primary:hover {
+  background-color: #0f3d21 !important;
+  border-color: #0f3d21 !important;
+}
+
+.btn-success,
+.btn-bs-success {
+  background-color: #1f7a4c !important;
+  border-color: #1f7a4c !important;
+  color: #ffffff !important;
+  border-radius: 9999px !important;
+  font-weight: 600 !important;
+}
+
+.btn-success:hover,
+.btn-bs-success:hover {
+  background-color: #14532d !important;
+  border-color: #14532d !important;
+}
+
+.btn-outline-primary,
+.btn-bs-outline-primary {
+  color: #14532d !important;
+  border-color: #14532d !important;
+  border-radius: 9999px !important;
+  font-weight: 600 !important;
+}
+
+.btn-outline-primary:hover,
+.btn-bs-outline-primary:hover {
+  background-color: #14532d !important;
+  color: #ffffff !important;
+}
+
+.btn-outline-secondary,
+.btn-bs-outline-secondary {
+  border-color: #d1d5db !important;
+  color: #374151 !important;
+  border-radius: 9999px !important;
+  font-weight: 600 !important;
+}
+
+.btn-outline-secondary:hover,
+.btn-bs-outline-secondary:hover {
+  background-color: #f3f4f6 !important;
+  color: #111827 !important;
+}
+
+.btn-warning {
+  border-radius: 9999px !important;
+  font-weight: 600 !important;
+}
+
+.btn-secondary,
+.btn-bs-secondary {
+  border-radius: 9999px !important;
+  font-weight: 600 !important;
+}
+
+.btn-danger,
+.btn-outline-danger {
+  border-radius: 9999px !important;
+}
+
+.nav-pills .nav-link {
+  border-radius: 9999px !important;
+}
+
+.nav-pills .nav-link.active {
+  background-color: #14532d !important;
+  color: #ffffff !important;
+}
+
+.bg-primary {
+  background-color: #14532d !important;
+}
+
+.bg-primary-subtle {
+  background-color: #e6f4ec !important;
+}
+
+.text-primary {
+  color: #14532d !important;
+}
+
+.border-primary,
+.border-primary-subtle {
+  border-color: #b7dcc6 !important;
+}
+
+.bg-blue-600,
+.bg-blue-700,
+.bg-indigo-600,
+.bg-indigo-700 {
+  background-color: #14532d !important;
+}
+
+.hover\:bg-blue-700:hover,
+.hover\:bg-indigo-700:hover {
+  background-color: #0f3d21 !important;
+}
+
+.text-blue-600,
+.text-blue-700,
+.text-indigo-600,
+.text-indigo-700 {
+  color: #14532d !important;
+}
+
+.bg-blue-50,
+.bg-indigo-50 {
+  background-color: #eef6f1 !important;
+}
+
+.border-blue-200,
+.border-indigo-200 {
+  border-color: #cde6d6 !important;
+}
+
+.form-control,
+.form-select {
+  border-color: #e2e8e4;
+  border-radius: 12px;
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: #1f7a4c;
+  box-shadow: 0 0 0 0.2rem rgba(31, 122, 76, 0.14);
+}
+
+.table thead th,
+.table-light th {
+  background-color: #f6f8f7 !important;
+  color: #4b5563 !important;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid #e5e7eb !important;
+}
+
+.table tbody tr:hover {
+  background-color: #f4f8f5 !important;
+}
+
+.modal-content {
+  border-radius: 20px !important;
+  border: 1px solid #eaeeec !important;
+  overflow: hidden;
 }
